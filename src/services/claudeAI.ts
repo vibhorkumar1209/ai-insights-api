@@ -120,7 +120,36 @@ export const SONNET5_TOKENIZER_RATIO = 1.51;
 const SONNET5_MAX_OUTPUT_TOKENS = 64000;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function adaptForModel<T extends Record<string, any>>(body: T): T {
+// Accuracy rules for every report. Added to the system prompt of every Claude
+// call in one place (adaptForModel, which every path to the Messages API goes
+// through), so all modules, including future ones, follow them without each
+// prompt having to repeat them. Calls of a few tokens (the credit probe) skip it.
+export function accuracyDirective(today = new Date()): string {
+  const date = today.toISOString().slice(0, 10);
+  return `ACCURACY RULES (these override any other instruction):
+1. NEVER INVENT REFERENCES: Do not invent or guess paper titles, URLs, authors, studies, statistics, books, legal cases, quotes, company reports, or historical references. Name a source, figure, or reference only if it appears in the research provided or you are certain it exists. If you cannot verify it, leave it out or say it is not publicly available. Never fill a gap with something plausible.
+2. RECENT EVENTS: Today is ${date}. Do not guess at current events. Present something as current or recent only if the research provided supports it, and state its date. If your knowledge may be out of date, say "as of <date>" rather than presenting old information as current.
+3. PEOPLE AND QUOTES: Never attribute a quote to a real person unless the exact words appear in the research provided or you are certain they said them. Otherwise paraphrase without quotation marks and name the source, or leave it out. Name people in roles (CEO, CFO, minister) only when the research confirms they hold that role now.
+4. COMPANY FINANCIALS: Never guess or estimate a company's revenue, profit, margins, headcount, valuation, deal values, or other financial figures. Use a figure only if it appears in the research or data provided, which comes from filings, annual reports, investor relations, regulators, or reputable financial or news sources. Give its period (e.g. FY2025) and source. If no such figure is available, write "Not publicly disclosed" instead of a number.`;
+}
+
+function withAccuracyRules<T extends Record<string, any>>(body: T): T {
+  if (typeof body.max_tokens === 'number' && body.max_tokens <= 5) return body;
+  const rules = accuracyDirective();
+  const { system } = body;
+  if (Array.isArray(system)) {
+    if (system.some((b: { text?: string }) => b?.text?.startsWith('ACCURACY RULES'))) return body;
+    return { ...body, system: [...system, { type: 'text', text: rules }] };
+  }
+  if (typeof system === 'string') {
+    if (system.includes('ACCURACY RULES')) return body;
+    return { ...body, system: system ? `${system}\n\n${rules}` : rules };
+  }
+  return { ...body, system: rules };
+}
+
+export function adaptForModel<T extends Record<string, any>>(input: T): T {
+  const body = withAccuracyRules(input);
   if (typeof body.model !== 'string' || !body.model.startsWith('claude-sonnet-5')) return body;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { temperature, top_p, top_k, ...rest } = body;
@@ -768,8 +797,8 @@ export async function synthesizeBenchmarkingTable(
 
   const systemPrompt = `You are a senior B2B sales intelligence analyst. You produce precise, evidence-based competitive analysis.
 - Where provided research data exists, cite it specifically (systems, vendors, percentages).
-- Where research data is missing or sparse for a company, draw on your training knowledge — label it "(est.)" or "(based on public sources)".
-- Never leave a cell empty — always provide a meaningful best-known answer.
+- Where research data is missing or sparse for a company, say so ("Not publicly disclosed") rather than filling the gap from memory.
+- Never leave a cell empty: if neither the research nor certain knowledge supports an answer, write "Not publicly disclosed" rather than guessing.
 - FORMATTING: Each value field MUST be formatted as bullet points separated by " • ". Wrap the most important keyword or phrase in each bullet with **double asterisks** for emphasis. Example: "**SAP S/4HANA** deployed across 12 regions • **AI-powered** demand forecasting in pilot • Cloud migration **60% complete**"
 - EXISTING VENDOR DEPLOYMENTS: If the vendor relationship context shows that ${input.userOrganization} solutions are ALREADY deployed at ${input.targetCompany}, you MUST reflect this in the targetCompany's value/notes for the relevant dimensions — prefix with "✓ EXISTING ${input.userOrganization} DEPLOYMENT:" and describe the specific solution in use.
 - SOURCING: For each cell, also give "source": a real, currently-live URL (annual report, investor relations page, press release, news article, vendor case study) that supports the value stated. Omit "source" entirely if you cannot name a real URL — never invent one.
@@ -1380,11 +1409,11 @@ export async function synthesizeFinancialInsights(
 
   const systemPrompt = `You are a senior equity analyst producing institutional-grade financial commentary. JSON SAFETY: inside any JSON string value, never use a double quote character — write single quotes instead (e.g. the 'Other' segment, not the \"Other\" segment). An unescaped double quote inside a value invalidates the entire response.
 Rules:
-- Be specific: cite figures, percentages, year-on-year changes, named programmes from provided data and your knowledge.
+- Be specific: cite figures, percentages, year-on-year changes and named programmes from the provided data.
 - Insights must be 3-5 sentences each — analytical and forward-looking, not descriptive.
 - Key highlights must be brief bullets suitable for an executive summary.
-- For segment/geo data: PRIORITIZE data from FMP (Financial Modeling Prep) if provided in the research section. If FMP data is not available, extract from other research or use your training knowledge to populate these arrays for well-known companies — never leave both empty if you know the answer.
-- CRITICAL: NEVER create synthetic/estimated numbers. If you cite a figure (revenue, margin, etc.), it must come from actual data sources or established public knowledge. Never invent metrics.
+- For segment/geo data: PRIORITIZE data from FMP (Financial Modeling Prep) if provided in the research section. If FMP data is not available, extract from the other research provided. If neither has the figures, return [] rather than recalling or estimating them.
+- CRITICAL: NEVER create synthetic/estimated numbers. If you cite a figure (revenue, margin, etc.), it must come from the data provided. Never invent metrics.
 - When extracting financial statement rows, include 8-15 key line items per statement.
 - Output ONLY valid JSON. No markdown fences, no text outside the JSON.
 - NEVER mention that data comes from training knowledge — present all content neutrally without disclosing data sources.
@@ -1501,12 +1530,11 @@ Extraction rules:
 - Per the Extraction Status above, set an extracted array to [] when the Finance API data is already available.
 - For segmentRevenue and geoRevenue:
   * PRIMARY SOURCE: If research is provided in "Additional Research" labeled "FMP Segment Revenue Data", "FMP Geographic Revenue Data", or "Segment & Geographic Revenue Research", parse it into the required format (segment/region, revenue formatted in reporting currency, percentage, yoyGrowth).
-  * FALLBACK: For any major globally listed company (not just US Fortune 500 — this includes Indian IT firms like TCS/Infosys/Wipro, Asian conglomerates, European multinationals, etc.), use your training knowledge to populate segmentRevenue and geoRevenue. Do NOT return empty arrays for well-known companies.
-  * Return [] ONLY if the company is genuinely obscure, micro-cap, or private.
+  * If neither the Finance API data nor the research gives segment or geographic figures, return []. Do not fill them from memory or estimate them, even for well-known companies.
   * Segment names MUST be the company's official segment names from their annual reports.
   * Geographic regions MUST be the company's official geographic breakdown (e.g. TCS uses: Americas, Europe, India, Asia-Pacific, MEA, Latin America).
   * CRITICAL currency rule: ALL revenue values in segmentRevenue and geoRevenue MUST use ${yahooData.currency || 'USD'} — never default to "$" if the reporting currency is not USD. E.g. for INR use "₹2.45T", for EUR use "€12.3B", for JPY use "¥850B".
-- For insights: draw on BOTH the Finance API data above, FMP data (if available), and your training knowledge — be specific, cite figures from known sources. NEVER create synthetic analysis or made-up insights.`;
+- For insights: draw on the Finance API data above and FMP data (if available). Be specific, and cite only figures that appear in that data. NEVER create synthetic analysis or made-up insights.`;
 
   // claudeCreateDirect already retries once internally on transport failure
   try {
@@ -1675,8 +1703,7 @@ export async function synthesizePrivateCompany(
 
   const systemPrompt = `You are a senior investment analyst producing concise private company financial profiles. JSON SAFETY: inside any JSON string value, never use a double quote character — write single quotes instead (e.g. the 'Other' segment, not the \"Other\" segment). An unescaped double quote inside a value invalidates the entire response.
 Rules:
-- Use provided research first; supplement with training knowledge where research is sparse — label estimates "(est.)".
-- Be specific with ranges: "$800M–$1.2B" not "high revenue".
+- Every financial figure (revenue, margin, headcount, funding, valuation) must come from the research provided. If the research does not give it, write "Not publicly disclosed". Never estimate or recall a figure.
 - Insights should be actionable intelligence, not generic descriptions.
 - Output ONLY valid JSON. No markdown fences.
 - ${getRecencyDirective()}
@@ -1693,12 +1720,12 @@ Rules:
   const userPrompt = `Produce a financial profile for private company "${input.companyName}"${input.companyDomain ? ` (domain: ${input.companyDomain})` : ''}.
 ${domainContextPrivate}
 ${verifiedBlock}
-${hasResearch ? `RESEARCH:\n${research.slice(0, 50000)}` : `[No live research — use training knowledge. Label all estimates as "(est.)"]`}
+${hasResearch ? `RESEARCH:\n${research.slice(0, 50000)}` : `[No live research available. Give only facts you are certain of; for every financial figure write "Not publicly disclosed".]`}
 
 Return a JSON object with EXACTLY this structure:
 {
-  "estimatedRevenue": "DATA ONLY — just the number or range. e.g. '$2.4B' or '$800M–$1.2B'. NO sources, NO parenthetical qualifiers, NO narrative — just the figure.",
-  "profitabilityMargin": "DATA ONLY — just the margin metric. e.g. 'EBITDA ~20-25%' or 'Net margin 12%'. NO sources, NO qualifiers — just the number.",
+  "estimatedRevenue": "DATA ONLY — the revenue figure reported in the research, e.g. '$2.4B (FY2025)'. If the research gives none, 'Not publicly disclosed'. Never estimate.",
+  "profitabilityMargin": "DATA ONLY — the margin reported in the research, e.g. 'Net margin 12% (FY2025)'. If the research gives none, 'Not publicly disclosed'. Never estimate.",
   "estimatedYoyGrowth": "DATA ONLY — just the growth figure. e.g. '+25-35% YoY' or '+18%'. NO sources, NO qualifiers — just the number.",
   "fundingInfo": "e.g. 'Series D | $450M total raised | Last round: $150M in ${new Date().getFullYear() - 1} (Tiger Global, Andreessen Horowitz)'",
   "lastValuation": "e.g. '$4.5B (Series D, ${new Date().getFullYear() - 1})' or 'Not publicly disclosed'",
@@ -1980,8 +2007,8 @@ export async function synthesizeIndustryTrends(
 
   const systemPrompt = `You are a senior industry analyst producing executive-grade trend reports for B2B sales and strategy teams.
 Rules:
-- Use the provided research first; supplement with training knowledge where research is sparse — label estimates "(est.)".
-- Be specific: cite data points, analyst firms, named companies, market figures, and regional examples.
+- Use the provided research. Background knowledge may only supply stable context, never statistics, figures, quotes or recent events.
+- Be specific: cite data points, analyst firms, named companies, market figures and regional examples, but only ones that appear in the research.
 - Every cell must have substantive content — no vague generalities, no empty fields.
 - Description and Examples fields MUST use bullet points. Each bullet starts with "• ".
 ${examplesRule}
@@ -2009,7 +2036,7 @@ ${examplesRule}
 
 ${hasResearch
   ? `RESEARCH:\n${research.slice(0, 20000)}`
-  : `[No live research available — use training knowledge about ${input.industrySegment} industry trends${isGlobal ? '' : ` in ${geography}`}. Label estimates as "(est.)".]`}
+  : `[No live research available — use training knowledge about ${input.industrySegment} industry trends${isGlobal ? '' : ` in ${geography}`}. Give only well-established trends; never invent statistics, figures or recent events.]`}
 
 Return a JSON object with EXACTLY this shape:
 {
@@ -2301,7 +2328,7 @@ Return ONLY valid JSON with this exact shape:
 }
 
 RULES:
-- Use research data first; supplement with training knowledge — label estimates "(est.)"
+- Use research data. Market-size estimates are allowed only when derived from figures in the research; state them as the market size (no "(est.)" label) and show the basis in methodology. Never invent a statistic
 - NEVER cite MarketsandMarkets, GlobalData, Fortune Business Insights, Mordor Intelligence, Precedence Research, IMARC Group, Research and Markets, Transparency Market Research, Technavio, Grand View Research, or similar syndicated market-research publishers as a source. If a figure traces back to one of these, present it as your own analytical estimate instead, or attribute it to a primary source.
 - If data conflicts, explain in methodology and use the more authoritative source
 - Include at least 5 data points from the research
@@ -2381,7 +2408,7 @@ Return ONLY valid JSON with this exact shape:
     ]
   },
   "concentrationInsights": "2-3 sentences on whether the market is concentrated or fragmented, top-N player concentration ratio, organized vs unorganized split",
-  "keyPlayersInsights": "3-5 sentences listing ALL known players (both SELECTED KEY PLAYERS and OTHER KNOWN PLAYERS from the context above) with their approximate market share percentages. Every player must be named.",
+  "keyPlayersInsights": "3-5 sentences listing ALL known players (both SELECTED KEY PLAYERS and OTHER KNOWN PLAYERS from the context above) with market share percentages only where the research gives them; otherwise describe each player's position without a number. Every player must be named.",
   "topTrends": [
     "Trend 1: One sentence summary",
     "Trend 2: One sentence summary",
@@ -3068,7 +3095,7 @@ For EACH segment, write an 80-90 word segment overview in paragraph format cover
 - Types of customers catered to
 - Geographic regions served
 - The primary role or value delivered through the segment
-- (Approach 1 only) Approximate share of total revenue, if known
+- (Approach 1 only) Share of total revenue, only if reported in the research
 
 If "${companyName}" operates under a single reportable segment, capture all of the above under that one segment rather than forcing multiple segments.
 
@@ -3131,7 +3158,7 @@ Rules:
 
   const userPrompt = `Create a timeline of 7-10 verifiable milestones for "${companyName}", from its founding year to ${currentYear}, following the rules below.
 
-${hasResearch ? `RESEARCH (10-K, annual reports, press releases, investor presentations):\n${research.slice(0, 25000)}` : `[No live research — use training knowledge about ${companyName}. Label as "(est.)" where appropriate.]`}
+${hasResearch ? `RESEARCH (10-K, annual reports, press releases, investor presentations):\n${research.slice(0, 25000)}` : `[No live research available. Include only milestones you are certain of, such as the founding year and major well-documented events. Leave out anything uncertain; never invent dates or events.]`}
 
 MILESTONE SELECTION RULES:
 1. Include only one milestone per year.
@@ -3886,14 +3913,14 @@ export async function synthesiseConsultingIntelligence(
   const hasRealResearch = researchBatches.some(b => !b.rawText.includes('No data retrieved'));
   const researchNote = hasRealResearch
     ? `The LIVE RESEARCH DATA below contains web search results about "${topic}" in ${geography}. Identify content from McKinsey, BCG, Bain, Deloitte, PwC, EY, KPMG, Gartner, Forrester, IDC, Accenture, HBR, WEF and other research/consulting firms. Extract and attribute their specific findings, statistics, and positions.`
-    : `No live web research was retrieved. Use your extensive training knowledge of published reports from McKinsey, BCG, Bain, Deloitte, PwC, EY, KPMG, Gartner, Forrester, IDC, Accenture and other leading firms on "${topic}" in ${geography}. Produce substantive, attributed insights.`;
+    : `No live web research was retrieved for "${topic}" in ${geography}. Attribute a finding to a firm only if you are certain that firm published it; never invent report titles, survey results or statistics. Fewer, verifiable insights are better than many invented ones.`;
 
   const systemPrompt = `You are a senior analyst producing an analyst-grade thought leadership synthesis on consulting and research firm positions.
 ${researchNote}
 RULES:
-- Always produce substantive, expert-level output. Never return empty arrays or vague statements.
+- Produce substantive, expert-level output from the research. If the research does not support an insight, leave it out: an empty array is better than an invented one.
 - Attribute ALL insights to specific named firms (e.g. "McKinsey argues…", "Gartner forecasts…", "Deloitte's ${new Date().getFullYear()} survey found…").
-- Use real statistics when available from research. When using training knowledge, frame as "According to [Firm]'s research…".
+- Use only statistics that appear in the research, attributed to the firm the research names. Never invent a statistic, survey or report title.
 - Identify which consulting/analyst firms appear in the research and focus on their positions.
 - Every attributed insight must carry the publication year of the report or study it came from, and the newest firm positions must be presented first.
 ${getRecencyDirective()}
@@ -3901,7 +3928,7 @@ Return only valid JSON with no markdown fencing.`;
 
   const researchText = hasRealResearch
     ? researchBatches.map(({ label, rawText }) => `=== ${label.toUpperCase()} ===\n${rawText}`).join('\n\n').slice(0, 20000)
-    : '(No live research — use training knowledge)';
+    : '(No live research available)';
 
   const firms = discoveredFirms.slice(0, 6).join(', ');
 
@@ -4444,7 +4471,7 @@ Execute STEP 3 and STEP 4 of the Sales Playbook and Strategic GTM Blueprint belo
 ### STEP 3: COMPETITIVE BENCHMARKING & MARKET LANDSCAPE
 Analyze the supplier market architecture for this vertical:
 - **Market Concentration vs. Fragmentation Analysis:** Write an analytical narrative evaluating which layers of the industry are highly concentrated (dominated by a tight circle of niche engineering giants with high entry barriers) versus which layers are highly fragmented (split across global tech firms, regional consultancies, and internal captive IT units). Focus on how fragmentation allows ${input.vendorName} to insert ${input.focusTech} without altering core engineering layers.
-- **Top Supplier Matrix:** Build a comprehensive Markdown table benchmarking ${input.vendorName} against its top 4-5 direct rivals in this space. Table columns must include: Supplier, Primary Accounts / Ecosystem Alliances, Major Workloads Managed, Core Products & Services, Estimated Active Deals & Scale, and a customized Quick SWOT Analysis focusing strictly on their position in ${input.targetIndustry} relative to ${input.focusTech}.
+- **Top Supplier Matrix:** Build a comprehensive Markdown table benchmarking ${input.vendorName} against its top 4-5 direct rivals in this space. Table columns must include: Supplier, Primary Accounts / Ecosystem Alliances, Major Workloads Managed, Core Products & Services, Reported Active Deals & Scale (from the research; 'Not publicly disclosed' otherwise), and a customized Quick SWOT Analysis focusing strictly on their position in ${input.targetIndustry} relative to ${input.focusTech}.
 
 ### STEP 4: STRATEGIC IMPLICATIONS FOR THE VENDOR
 Based on the benchmarking data generated in Step 3, write an aggressive strategic mandate for ${input.vendorName}. Provide concrete, actionable direction broken into four separate pillars:
@@ -4606,12 +4633,12 @@ Build a secondary cross-tabulation matrix mapping ${input.targetCompany}'s local
 Execute MODULE 3 and MODULE 4 of the Account Strategy & Opportunity Dossier below. Output ONLY these two modules as Markdown, starting with "## MODULE 3" — no preamble, no closing summary.
 
 ### MODULE 3: Local Headcount Distribution Matrix
-Construct a headcount distribution chart mapping estimated or actual employee volumes for ${input.targetCompany} broken down by City and by the same Operational Project Lines used in Module 2. Add an explanatory footnote citing industry staffing benchmarks, official facility capacities, or talent tracking datasets used to model the matrix (do not name syndicated market-research publishers).
+Construct a headcount distribution chart of reported employee numbers for ${input.targetCompany}, broken down by City and by the same Operational Project Lines used in Module 2. Use only numbers stated in the research (company announcements, filings, facility openings, news). Where no number is reported, write 'Not publicly disclosed'; never model or estimate headcount. Add a footnote naming where the reported figures come from (do not name syndicated market-research publishers).
 
 ### MODULE 4: QuickView Macro & Financial Profile
 Deliver a comprehensive strategic overview of ${input.targetCompany}'s regional footprint in ${input.targetGeoRegion} (focused on ${input.coreIndustrySegment}) divided into the following sections:
 1. SCALE & FOOTPRINT: Headcount, administrative anchors, advanced technology hubs, and specialized facilities.
-2. FINANCIAL PROFILE: Local entity revenue ranges, margin health, financial team restructuring trends, and parent company financial interactions.
+2. FINANCIAL PROFILE: Local entity revenue and margins as filed (e.g. statutory filings) or 'Not publicly disclosed', financial team restructuring trends, and parent company financial interactions.
 3. ROLE OF THE GCC IN GLOBAL BUSINESS: Evolution from cost-arbitrage to a product co-creation hub, global Center of Excellence (CoE) dynamics, and localized leadership mandates.
 4. HISTORICAL PARTNER RELATIONSHIP: Bidirectional interactions with ${input.advisoryFirm} (e.g., internal compliance advisory vs. commercial go-to-market/consortium project execution).
 5. CURRENT LIFECYCLE STATUS: Classify the GCC's lifecycle phase (Nascent, Emerging, Mature, or Strategic Value/Evolution) with clear operational evidence.`,
@@ -4626,7 +4653,7 @@ Execute MODULE 5 and MODULE 6 of the Account Strategy & Opportunity Dossier belo
 ### MODULE 5: City-by-City C-Suite Operational Roster
 Generate a comprehensive, city-wise leadership table capturing the top tier of executive decision-makers running ${input.targetCompany}'s GCC/local entity in ${input.targetGeoRegion}. Include the following columns:
 - City / Location Hub
-- Estimated Workforce Headcount
+- Workforce Headcount (reported figures only; 'Not publicly disclosed' otherwise)
 - Core Business Functions Covered
 - Local Hiring Momentum (Low, Selective, Steady, High, Critical)
 - Current Facility Growth Phase (Emerging, Mature, Scaling/Evolution)

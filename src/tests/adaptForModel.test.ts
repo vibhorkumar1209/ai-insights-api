@@ -27,11 +27,35 @@ describe('adaptForModel', () => {
     expect(adaptForModel({ ...base, max_tokens: 60000 }).max_tokens).toBe(64000);
   });
 
-  it('leaves other models completely untouched', () => {
+  it('leaves other models untouched apart from the accuracy rules', () => {
     for (const model of ['claude-sonnet-4-6', 'claude-haiku-4-5-20251001']) {
       const body = { ...base, model };
-      expect(adaptForModel(body)).toBe(body);
+      const out = adaptForModel(body) as Record<string, unknown>;
+      expect({ ...out, system: undefined }).toEqual({ ...body, system: undefined });
+      expect(String(out.system)).toContain('ACCURACY RULES');
     }
+  });
+
+  it('adds the accuracy rules to every call exactly once', () => {
+    const once = adaptForModel({ model: 'claude-haiku-4-5-20251001', max_tokens: 100, system: 'Be brief.' }) as { system: string };
+    expect(once.system.startsWith('Be brief.')).toBe(true);
+    for (const rule of ['NEVER INVENT REFERENCES', 'RECENT EVENTS', 'PEOPLE AND QUOTES', 'COMPANY FINANCIALS', 'Not publicly disclosed']) {
+      expect(once.system).toContain(rule);
+    }
+    const twice = adaptForModel({ ...once, model: 'claude-haiku-4-5-20251001' }) as { system: string };
+    expect(twice.system.match(/ACCURACY RULES/g)).toHaveLength(1);
+
+    const blocks = adaptForModel({ model: 'claude-haiku-4-5-20251001', max_tokens: 100, system: [{ type: 'text', text: 'Cached prompt' }] }) as { system: { text: string }[] };
+    expect(blocks.system).toHaveLength(2);
+    expect(blocks.system[1].text).toContain('ACCURACY RULES');
+
+    const bare = adaptForModel({ model: 'claude-haiku-4-5-20251001', max_tokens: 100 }) as unknown as { system: string };
+    expect(bare.system).toContain('ACCURACY RULES');
+  });
+
+  it('skips the rules on a few-token probe call', () => {
+    const probe = { model: 'claude-haiku-4-5-20251001', max_tokens: 1, system: 'Reply with OK.' };
+    expect(adaptForModel(probe)).toBe(probe);
   });
 
   it('does not invent a max_tokens when none was given', () => {

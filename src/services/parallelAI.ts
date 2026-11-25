@@ -1,3 +1,4 @@
+import { accuracyDirective } from './claudeAI';
 import { ThemeInput } from '@ai-insights/types';
 import { themeContextBlock, discoveryQuestionsBlock } from './themeDiscovery';
 import fetch from 'node-fetch';
@@ -687,6 +688,8 @@ function isUnknownModelError(status: number, body: string): boolean {
 // POSTs a generateContent request, preferring the primary model. Returns the
 // response along with the model that produced it, so callers log the truth.
 async function geminiGenerate(apiKey: string, body: unknown): Promise<{ res: Awaited<ReturnType<typeof fetchWithTimeout>>; model: string }> {
+  // Same accuracy rules as every Claude call (see accuracyDirective).
+  body = { systemInstruction: { parts: [{ text: accuracyDirective() }] }, ...(body as Record<string, unknown>) };
   const post = (model: string) =>
     fetchWithTimeout(
       `${GEMINI_BASE}/models/${model}:generateContent?key=${apiKey}`,
