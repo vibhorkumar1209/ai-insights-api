@@ -1276,7 +1276,7 @@ Reply with ONLY this JSON object, nothing else: {"foundedYear": "<year or null>"
   return `${getSearchRecencyInstruction()}${identityAnchor}Using Google Search, find firmographic profile information for "${companyName}".
 
 Look for:
-1. Founded year — the year the company was established
+1. Founded year — the year the company was established, from its own website, filings or Wikipedia (not LinkedIn or directory sites)
 2. Headquarters location — city, state/province, and country
 3. Employee count — as a range (e.g. "1,001-5,000" or "10,001+") from LinkedIn or the company's own disclosures
 4. Official company website URL
@@ -1339,6 +1339,47 @@ export async function geminiFirmographicLookup(
   }
 
   return null;
+}
+
+// ── Founded year verification ────────────────────────────────────────────────
+// The profile lookup often reads the year off LinkedIn, which companies fill in
+// themselves and frequently get wrong (parent's year, rebrand year, merger
+// year). A second, independent grounded search asks only for the founding year
+// with a verbatim quote from an authoritative page. A year is published only
+// when it is backed by retrieved sources and either both lookups agree or the
+// quote itself states it. Otherwise the field is left empty, not guessed.
+
+export interface FoundedYearCheck { year?: string; evidence?: string; sourceUrl?: string }
+
+const YEAR = /\b(1[5-9]\d{2}|20[0-2]\d)\b/;
+
+export function pickFoundedYear(profileYear: string | undefined, check: FoundedYearCheck | null): string | undefined {
+  const p = profileYear?.match(YEAR)?.[1];
+  const c = check?.year?.match(YEAR)?.[1];
+  const quoted = !!c && !!check?.evidence && check.evidence.includes(c);
+  if (c && quoted) return c;           // stated on a retrieved page
+  if (p && c && p === c) return p;     // two independent lookups agree
+  return undefined;
+}
+
+export async function geminiFoundedYearCheck(companyName: string, domain?: string): Promise<FoundedYearCheck | null> {
+  const prompt = `${buildDomainIdentityAnchor(companyName, domain)}Using Google Search, find the year "${companyName}" was founded (established, incorporated, or began operating under its own history).
+
+Prefer, in order: the company's own website (About / History page), its annual report or regulatory filings, Wikipedia, then reputable business press. Do NOT rely on LinkedIn, Crunchbase, ZoomInfo or other self-reported directory pages for the year.
+If the company is the result of a merger, spin-off or joint venture, give the year the current entity was formed and say so in the evidence.
+
+Return ONLY JSON: {"year": "YYYY or null", "evidence": "a short verbatim sentence from the page that states the year", "sourceUrl": "the page URL"}
+If no retrieved page states the year, return {"year": null}. Do not guess.`;
+  try {
+    const { text, sources } = await runGeminiGroundedSearch(prompt, 'geminiFoundedYearCheck');
+    if (!text || sources.length === 0) return null; // nothing retrieved: not verified
+    const parsed = parseGeminiJson<FoundedYearCheck>(text);
+    if (!parsed?.year || !YEAR.test(String(parsed.year))) return null;
+    return { year: String(parsed.year), evidence: parsed.evidence, sourceUrl: parsed.sourceUrl };
+  } catch (err) {
+    console.warn(`[gemini] Founded year check failed for ${companyName}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 // ── Spend Module — IT / R&D / AI spend research ───────────────────────────────

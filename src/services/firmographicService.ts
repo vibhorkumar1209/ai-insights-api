@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { FirmographicInput, FirmographicResult } from '@ai-insights/types';
 import { detectTicker, fetchAnnualFinancials, fetchYahooQuoteSummaryFinancials, buildSearchString, formatRevenueUSD, companyIdentityConfirmed } from './yahooFinance';
 import { claudeLookupTicker } from './claudeAI';
-import { geminiRevenueLookup, geminiFirmographicLookup } from './parallelAI';
+import { geminiRevenueLookup, geminiFirmographicLookup, geminiFoundedYearCheck, pickFoundedYear } from './parallelAI';
 import { isBudgetFundedGovernment, governmentBudgetForFirmographic } from './governmentBudget';
 
 // ── In-memory job store ────────────────────────────────────────────────────────
@@ -78,14 +78,21 @@ async function enrichAndComplete(
   });
   emit(jobId, 'progress', job);
 
-  const firmographic = await geminiFirmographicLookup(input.companyName, input.companyDomain).catch(() => null);
+  const [firmographic, foundedCheck] = await Promise.all([
+    geminiFirmographicLookup(input.companyName, input.companyDomain).catch(() => null),
+    geminiFoundedYearCheck(input.companyName, input.companyDomain).catch(() => null),
+  ]);
+  const foundedYear = pickFoundedYear(firmographic?.foundedYear, foundedCheck);
+  if (firmographic?.foundedYear !== foundedYear) {
+    console.log(`[firmographic] ${input.companyName}: founded year ${firmographic?.foundedYear ?? '-'} → ${foundedYear ?? 'not verified'} (check: ${foundedCheck?.year ?? '-'})`);
+  }
 
   job = update(jobId, {
     status:               'complete',
     progress:             100,
     currentStep:          'Complete',
     completedAt:          new Date().toISOString(),
-    foundedYear:          firmographic?.foundedYear,
+    foundedYear,
     headquartersCity:     firmographic?.headquartersCity,
     headquartersState:    firmographic?.headquartersState,
     headquartersCountry:  firmographic?.headquartersCountry,
