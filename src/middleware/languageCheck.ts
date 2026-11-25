@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { languageCheck, cleanPayloadDeterministic } from '../services/languageCheck';
+import { verifySourceLinks, observedLinksFor } from '../services/sourceVerification';
 
 // Publishing gate: every module's finished output passes the language check
 // before any caller (the app, RefractOne) sees it. A module marks its job
@@ -25,10 +26,24 @@ function remember(key: string, entry: Entry): void {
 
 export function _resetLanguageCheckCache(): void { cache.clear(); }
 
-function startCheck(key: string, body: unknown): Entry {
+// Source links are verified first (only pages the job's research retrieved,
+// and still live; see sourceVerification.ts), then the language is checked.
+async function checkReport(key: string, jobId: string, body: unknown) {
+  let verified = body;
+  try {
+    const { payload, stats } = await verifySourceLinks(body, observedLinksFor(jobId));
+    verified = payload;
+    if (stats.cited) console.log(`[sourceCheck] ${key}: kept ${stats.kept}/${stats.cited} links, ${stats.notRetrieved} not from research, ${stats.dead} dead`);
+  } catch (err) {
+    console.warn(`[sourceCheck] ${key} failed, links left as written:`, err instanceof Error ? err.message : err);
+  }
+  return languageCheck(verified);
+}
+
+function startCheck(key: string, jobId: string, body: unknown): Entry {
   const entry: Entry = { startedAt: Date.now(), source: body };
   remember(key, entry);
-  languageCheck(body)
+  checkReport(key, jobId, body)
     .then(({ payload, stats }) => {
       entry.done = payload;
       console.log(`[languageCheck] ${key}: ${stats.rewritten}/${stats.strings} rewritten, ${stats.rejected} kept`);
@@ -54,7 +69,7 @@ export function languageCheckGate(req: Request, res: Response, next: NextFunctio
     const sub = match[2] === '/raw' ? '' : (match[2] ?? '');
     const key = match[1] + sub;
     let entry = cache.get(key);
-    if (!entry) entry = startCheck(key, body);
+    if (!entry) entry = startCheck(key, match[1], body);
     if (entry.done) return originalJson(entry.done);
     if (Date.now() - entry.startedAt > STALL_MS) {
       entry.done = cleanPayloadDeterministic(body);

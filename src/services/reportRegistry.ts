@@ -1,3 +1,4 @@
+import { trackJobSources } from './sourceVerification';
 // Lightweight, shared "a report was started" registry — the missing piece
 // that let API-only report generation (curl, Postman, another service —
 // anything that isn't the frontend's own browser session) disappear from
@@ -29,6 +30,9 @@ const MAX_ENTRIES = 500;
 const registry: RegisteredReport[] = [];
 
 export function registerJobStart(moduleType: string, jobId: string, label: string): void {
+  // Every module registers right before starting its run, so this is where
+  // its research links start being recorded for source verification.
+  trackJobSources(jobId);
   registry.push({ moduleType, jobId, label, createdAt: new Date().toISOString() });
   if (registry.length > MAX_ENTRIES) registry.shift();
 }

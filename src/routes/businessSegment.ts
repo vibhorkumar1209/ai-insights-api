@@ -1,3 +1,4 @@
+import { trackJobSources } from '../services/sourceVerification';
 import { Router, Request, Response } from 'express';
 import { BusinessSegmentInput, BattlecardInput } from '@ai-insights/types';
 import {
@@ -71,6 +72,8 @@ router.post('/', aiLimiter, (req: Request, res: Response): void => {
 const BATTLECARD_FIELDS: (keyof BattlecardInput)[] = ['segmentName', 'yourCompany', 'yourUrl', 'yourSolution', 'competitorName', 'competitorUrl'];
 
 router.post('/:jobId/battlecard', aiLimiter, (req: Request, res: Response): void => {
+  // The battlecard's research is recorded against its dossier for source checks.
+  trackJobSources(req.params.jobId);
   const inputs = {} as BattlecardInput;
   for (const field of BATTLECARD_FIELDS) {
     const v = req.body?.[field];

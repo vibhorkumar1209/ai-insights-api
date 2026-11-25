@@ -1,3 +1,4 @@
+import { trackJobSources } from '../services/sourceVerification';
 import { Router, Request, Response } from 'express';
 import { aiLimiter } from '../middleware/rateLimiter';
 import {
@@ -134,6 +135,7 @@ router.post('/:jobId/abort', (req: Request, res: Response) => {
 // POST /:jobId/continue — finish a report that stopped part-way (e.g. AI
 // credits ran out). Keeps everything already written; writes only the rest.
 router.post('/:jobId/continue', aiLimiter, (req: Request, res: Response) => {
+  trackJobSources(req.params.jobId);
   const outcome = continueIndustryReport(req.params.jobId);
   if ('error' in outcome) { res.status(outcome.status).json({ error: outcome.error }); return; }
   res.status(outcome.started ? 202 : 200).json({ jobId: req.params.jobId, continued: outcome.started });

@@ -1,3 +1,4 @@
+import { recordResearchLinks } from './sourceVerification';
 import { accuracyDirective } from './claudeAI';
 import { ThemeInput } from '@ai-insights/types';
 import { themeContextBlock, discoveryQuestionsBlock } from './themeDiscovery';
@@ -223,7 +224,15 @@ export async function runResearchQuery(query: string): Promise<string> {
   return runResearch(query, 'base');
 }
 
+// Every Parallel.AI result passes through here; its links are recorded so a
+// report can cite only pages its research actually retrieved.
 async function runResearch(query: string, processor: 'base' | 'ultra' = 'base'): Promise<string> {
+  const text = await runResearchOnce(query, processor);
+  recordResearchLinks(text);
+  return text;
+}
+
+async function runResearchOnce(query: string, processor: 'base' | 'ultra' = 'base'): Promise<string> {
   // Captured synchronously (before any await) — see runGeminiGroundedSearch's
   // use of the same pattern and usageLogger.ts's getCallerLabel doc comment.
   const source = getCallerLabel();
@@ -690,12 +699,25 @@ function isUnknownModelError(status: number, body: string): boolean {
 async function geminiGenerate(apiKey: string, body: unknown): Promise<{ res: Awaited<ReturnType<typeof fetchWithTimeout>>; model: string }> {
   // Same accuracy rules as every Claude call (see accuracyDirective).
   body = { systemInstruction: { parts: [{ text: accuracyDirective() }] }, ...(body as Record<string, unknown>) };
-  const post = (model: string) =>
-    fetchWithTimeout(
+  const post = async (model: string) => {
+    const res = await fetchWithTimeout(
       `${GEMINI_BASE}/models/${model}:generateContent?key=${apiKey}`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
       GEMINI_TIMEOUT_MS
     );
+    // Record the pages this answer is grounded on: the grounding sources only,
+    // never links that appear in the model's own text.
+    if (res.ok) {
+      res.clone().json().then((data: { candidates?: { groundingMetadata?: { groundingChunks?: { web?: { uri?: string } }[] }; urlContextMetadata?: { urlMetadata?: { retrievedUrl?: string }[] } }[] }) => {
+        const uris = (data.candidates || []).flatMap((c) => [
+          ...(c.groundingMetadata?.groundingChunks || []).map((g) => g.web?.uri || ''),
+          ...(c.urlContextMetadata?.urlMetadata || []).map((u) => u.retrievedUrl || ''),
+        ]).filter(Boolean);
+        recordResearchLinks(uris);
+      }).catch(() => undefined);
+    }
+    return res;
+  };
 
   if (!geminiPrimaryRejected && GEMINI_PRIMARY_MODEL !== GEMINI_FALLBACK_MODEL) {
     const res = await post(GEMINI_PRIMARY_MODEL);

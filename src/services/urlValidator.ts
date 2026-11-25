@@ -43,7 +43,7 @@ async function isUrlLive(url: string): Promise<boolean> {
   }
 }
 
-async function checkAllLive(urls: string[]): Promise<Map<string, boolean>> {
+export async function checkAllLive(urls: string[]): Promise<Map<string, boolean>> {
   const results = new Map<string, boolean>();
   const unique = Array.from(new Set(urls));
   for (let i = 0; i < unique.length; i += MAX_CONCURRENT_CHECKS) {

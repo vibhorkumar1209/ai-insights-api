@@ -1,3 +1,4 @@
+import { recordResearchLinks } from './sourceVerification';
 import Anthropic from '@anthropic-ai/sdk';
 import { logClaudeUsage, getCallerLabel } from './usageLogger';
 import { themeContextBlock, DISCOVERY_PARAMS } from './themeDiscovery';
@@ -321,6 +322,8 @@ export async function claudeWithWebResearch(
     }
   }
 
+  // Only pages the tools actually returned, never links in the model's own answer.
+  recordResearchLinks([...observedUrls]);
   return { text: finalAnswerText(content), searches, fetches, urls: [...observedUrls] };
 }
 
