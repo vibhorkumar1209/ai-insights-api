@@ -84,7 +84,9 @@ function rewrite(node: unknown, key: string | undefined, good: Set<string>): unk
     text = text.replace(URL_IN_TEXT, (u) => (good.has(u) ? u : ''));
     // Tidy separators left behind by removed links.
     text = text.split('|').map((p) => p.replace(/[^:|]*:\s*$/, '').trim()).filter(Boolean).join(' | ');
-    text = text.replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;])/g, '$1').trim();
+    text = text.replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;])/g, '$1')
+      // Separators left stacked or trailing once a link is gone: ", ;" or "x,".
+      .replace(/[,;](?:\s*[,;])+/g, (run) => (run.includes(';') ? ';' : ',')).replace(/^[\s,;:]+|[\s,;:]+$/g, '').trim();
     if (isSourceField && !(text.match(URL_IN_TEXT) || []).length) {
       // A source field that only held links, none verified.
       const hadOnlyLinks = node.replace(MD_LINK, '').replace(URL_IN_TEXT, '').replace(/[|,;\s]/g, '') === '';

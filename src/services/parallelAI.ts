@@ -156,6 +156,21 @@ async function createTask(input: string, processor: 'base' | 'ultra' = 'base'): 
 // The status endpoint: GET /v1/tasks/runs/{run_id}
 // The result endpoint:  GET /v1/tasks/runs/{run_id}/result
 // Output lives at: result.output.content.output (string)
+// Parallel.AI returns the pages behind an answer in output.basis[].citations,
+// not in the text. Without them a model writing from this research had no real
+// URL to cite, so any link it gave was invented. Append them as a source list:
+// the model can cite them, and source verification records them as retrieved.
+const MAX_SOURCE_LINKS = 40;
+export function withSourceList(text: string, rawResult: string): string {
+  const urls: string[] = [];
+  for (const m of rawResult.matchAll(/"url"\s*:\s*"(https?:\/\/[^"\s]+)"/g)) {
+    if (!urls.includes(m[1])) urls.push(m[1]);
+    if (urls.length >= MAX_SOURCE_LINKS) break;
+  }
+  if (!urls.length || !text) return text;
+  return `${text}\n\nSOURCES RETRIEVED (cite only these links):\n${urls.map((u) => `- ${u}`).join('\n')}`;
+}
+
 async function pollTask(runId: string): Promise<string> {
   const deadline = Date.now() + TASK_TIMEOUT_MS;
   let lastStatus = 'unknown';
@@ -203,7 +218,7 @@ async function pollTask(runId: string): Promise<string> {
         // Body was truncated mid-JSON — extract text via regex fallback
         const m = rawText.match(/"output"\s*:\s*"((?:[^"\\]|\\.)*)"/);
         const extracted = m ? m[1].replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\\\/g, '\\') : '';
-        return extracted.slice(0, 25_000);
+        return withSourceList(extracted.slice(0, 25_000), rawText);
       }
 
       const content = resultData?.output?.content;
@@ -212,7 +227,7 @@ async function pollTask(runId: string): Promise<string> {
         (typeof content === 'string' ? content : '') ||
         '';
 
-      return text.length > 25_000 ? text.slice(0, 25_000) + '\n[truncated]' : text;
+      return withSourceList(text.length > 25_000 ? text.slice(0, 25_000) + '\n[truncated]' : text, rawText);
     }
   }
 

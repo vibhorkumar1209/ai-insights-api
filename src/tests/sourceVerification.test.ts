@@ -57,3 +57,10 @@ describe('source verification', () => {
     expect(payload.source).toBe('https://acme.com/a');
   });
 });
+
+describe('cleanup after removal', () => {
+  it('leaves no stacked or trailing separators', async () => {
+    const { payload } = await verifySourceLinks({ source: 'Nucor 2025 Form 10-K, https://made.up/x ; Reuters, January 2026' }, new Set<string>());
+    expect(payload.source).toBe('Nucor 2025 Form 10-K; Reuters, January 2026');
+  });
+});
