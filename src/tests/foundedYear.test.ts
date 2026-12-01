@@ -17,3 +17,20 @@ describe('pickFoundedYear', () => {
     expect(pickFoundedYear(undefined, { year: '1996', evidence: 'A leading food company.' })).toBeUndefined();
   });
 });
+
+import { pickHeadquarters } from '../services/parallelAI';
+
+describe('pickHeadquarters', () => {
+  it('uses the checked HQ when the page names the city', () => {
+    expect(pickHeadquarters({ city: 'Irvine' }, { city: 'Brea', state: 'California', country: 'United States', evidence: '40 Pointe Drive, Brea, CA 92821' }).city).toBe('Brea');
+  });
+  it('keeps the profile HQ when both agree', () => {
+    expect(pickHeadquarters({ city: 'Charleston', state: 'South Carolina' }, { city: 'charleston' }).city).toBe('Charleston');
+  });
+  it('publishes nothing when they disagree with no quote', () => {
+    expect(pickHeadquarters({ city: 'Irvine' }, { city: 'Brea' })).toEqual({});
+  });
+  it('publishes nothing when the check found no source', () => {
+    expect(pickHeadquarters({ city: 'Irvine' }, null)).toEqual({});
+  });
+});

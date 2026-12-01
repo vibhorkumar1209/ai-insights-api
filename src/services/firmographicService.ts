@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { FirmographicInput, FirmographicResult } from '@ai-insights/types';
 import { detectTicker, fetchAnnualFinancials, fetchYahooQuoteSummaryFinancials, buildSearchString, formatRevenueUSD, companyIdentityConfirmed } from './yahooFinance';
 import { claudeLookupTicker } from './claudeAI';
-import { geminiRevenueLookup, geminiFirmographicLookup, geminiFoundedYearCheck, pickFoundedYear } from './parallelAI';
+import { geminiRevenueLookup, geminiFirmographicLookup, geminiFoundedYearCheck, pickFoundedYear, geminiHeadquartersCheck, pickHeadquarters } from './parallelAI';
 import { isBudgetFundedGovernment, governmentBudgetForFirmographic } from './governmentBudget';
 
 // ── In-memory job store ────────────────────────────────────────────────────────
@@ -78,10 +78,18 @@ async function enrichAndComplete(
   });
   emit(jobId, 'progress', job);
 
-  const [firmographic, foundedCheck] = await Promise.all([
+  const [firmographic, foundedCheck, hqCheck] = await Promise.all([
     geminiFirmographicLookup(input.companyName, input.companyDomain).catch(() => null),
     geminiFoundedYearCheck(input.companyName, input.companyDomain).catch(() => null),
+    geminiHeadquartersCheck(input.companyName, input.companyDomain).catch(() => null),
   ]);
+  const hq = pickHeadquarters(
+    { city: firmographic?.headquartersCity, state: firmographic?.headquartersState, country: firmographic?.headquartersCountry },
+    hqCheck,
+  );
+  if (firmographic?.headquartersCity !== hq.city) {
+    console.log(`[firmographic] ${input.companyName}: HQ ${firmographic?.headquartersCity ?? '-'} → ${hq.city ?? 'not verified'} (check: ${hqCheck?.city ?? '-'})`);
+  }
   const foundedYear = pickFoundedYear(firmographic?.foundedYear, foundedCheck);
   if (firmographic?.foundedYear !== foundedYear) {
     console.log(`[firmographic] ${input.companyName}: founded year ${firmographic?.foundedYear ?? '-'} → ${foundedYear ?? 'not verified'} (check: ${foundedCheck?.year ?? '-'})`);
@@ -93,9 +101,9 @@ async function enrichAndComplete(
     currentStep:          'Complete',
     completedAt:          new Date().toISOString(),
     foundedYear,
-    headquartersCity:     firmographic?.headquartersCity,
-    headquartersState:    firmographic?.headquartersState,
-    headquartersCountry:  firmographic?.headquartersCountry,
+    headquartersCity:     hq.city,
+    headquartersState:    hq.state,
+    headquartersCountry:  hq.country,
     employeeRange:        firmographic?.employeeRange,
     website:              firmographic?.website,
     linkedinUrl:          firmographic?.linkedinUrl,

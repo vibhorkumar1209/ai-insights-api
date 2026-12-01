@@ -1277,7 +1277,7 @@ Reply with ONLY this JSON object, nothing else: {"foundedYear": "<year or null>"
 
 Look for:
 1. Founded year — the year the company was established, from its own website, filings or Wikipedia (not LinkedIn or directory sites)
-2. Headquarters location — city, state/province, and country
+2. Headquarters location — current head office city, state/province, and country, from its own website, filings or Wikipedia (not LinkedIn or directory sites)
 3. Employee count — as a range (e.g. "1,001-5,000" or "10,001+") from LinkedIn or the company's own disclosures
 4. Official company website URL
 5. LinkedIn company page URL (must be a real linkedin.com/company/... URL, not a guess)
@@ -1378,6 +1378,44 @@ If no retrieved page states the year, return {"year": null}. Do not guess.`;
     return { year: String(parsed.year), evidence: parsed.evidence, sourceUrl: parsed.sourceUrl };
   } catch (err) {
     console.warn(`[gemini] Founded year check failed for ${companyName}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+// ── Headquarters verification ────────────────────────────────────────────────
+// Same rule as the founded year: HQ is published only when a retrieved,
+// authoritative page names the city, or both independent lookups agree.
+
+export interface Headquarters { city?: string; state?: string; country?: string }
+export interface HeadquartersCheck extends Headquarters { evidence?: string; sourceUrl?: string }
+
+const normPlace = (s: string | undefined) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z]/g, '');
+
+export function pickHeadquarters(profile: Headquarters | undefined, check: HeadquartersCheck | null): Headquarters {
+  const c = check?.city && normPlace(check.city);
+  const quoted = !!c && !!check?.evidence && normPlace(check.evidence).includes(c);
+  if (c && quoted) return { city: check!.city, state: check!.state, country: check!.country };
+  const p = profile?.city && normPlace(profile.city);
+  if (p && c && p === c) return { city: profile!.city, state: profile!.state ?? check!.state, country: profile!.country ?? check!.country };
+  return {};
+}
+
+export async function geminiHeadquartersCheck(companyName: string, domain?: string): Promise<HeadquartersCheck | null> {
+  const prompt = `${buildDomainIdentityAnchor(companyName, domain)}Using Google Search, find where "${companyName}" is headquartered today (its current global head office, not a regional office, plant, or a former HQ).
+
+Prefer, in order: the company's own website (Contact / About page), its annual report or regulatory filings, Wikipedia, then reputable business press. Do NOT rely on LinkedIn, Crunchbase, ZoomInfo or other self-reported directory pages.
+If the HQ moved, give the current one.
+
+Return ONLY JSON: {"city": "city or null", "state": "state/province or null", "country": "country or null", "evidence": "a short verbatim sentence or address line from the page naming the city", "sourceUrl": "the page URL"}
+If no retrieved page states the HQ, return {"city": null}. Do not guess.`;
+  try {
+    const { text, sources } = await runGeminiGroundedSearch(prompt, 'geminiHeadquartersCheck');
+    if (!text || sources.length === 0) return null;
+    const parsed = parseGeminiJson<HeadquartersCheck>(text);
+    if (!parsed?.city) return null;
+    return { city: parsed.city, state: parsed.state || undefined, country: parsed.country || undefined, evidence: parsed.evidence, sourceUrl: parsed.sourceUrl };
+  } catch (err) {
+    console.warn(`[gemini] HQ check failed for ${companyName}:`, err instanceof Error ? err.message : err);
     return null;
   }
 }

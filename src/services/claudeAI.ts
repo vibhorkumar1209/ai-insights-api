@@ -700,6 +700,47 @@ export function stripLeadingNarration(text: string): string {
   return stripBizDescripMeta(paragraphs.join('\n\n'));
 }
 
+// A company's own "About" text (LinkedIn, website) is first person, marketing
+// voice, and often carries housekeeping: community guidelines, phone numbers,
+// links. Research can pass it through almost verbatim. These are the tells.
+const FIRST_PERSON = /\b(we|we're|we've|we'll|our|ours|us)\b/i;
+const HOUSEKEEPING = /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|ly|io|net|org)\/\S+|\b1-8\d{2}-|\(\d{3}\)\s?\d{3}|community guidelines|when you engage with us|contact (us|the)|monday through friday|follow us|\bclick\b/i;
+
+export function bizDescripNeedsRewrite(text: string): boolean {
+  return FIRST_PERSON.test(text) || HOUSEKEEPING.test(text);
+}
+
+const BIZ_REWRITE_SYSTEM = `You rewrite company descriptions into neutral, third person business profiles written by an independent analyst. ${WRITING_DIRECTIVE}`;
+
+async function rewriteBizDescrip(companyName: string, draft: string): Promise<string> {
+  const user = `Rewrite this text about "${companyName}" as a 100 to 200 word third person business profile.
+
+RULES
+- Third person only: "${companyName}" or "the company". Never "we", "our", "us".
+- Describe what it does: products and services, markets served, and scale or history if the text states them.
+- Do not copy sentences. Paraphrase in plain analyst language.
+- Drop slogans, mission statements, founder quotes, community guidelines, phone numbers, URLs, opening hours and contact instructions.
+- Use only facts present in the text. Add nothing.
+- Output only the profile, no preamble.
+
+TEXT:
+${draft.slice(0, 4000)}`;
+  return stripLeadingNarration(await claudeCreateDirect(BIZ_REWRITE_SYSTEM, user, 800, SYNTHESIS_MODEL));
+}
+
+/** Final gate: anything still in company voice or carrying housekeeping is rewritten once. */
+async function ensureThirdPerson(companyName: string, text: string): Promise<string> {
+  if (isBizDescripUnknown(text) || !bizDescripNeedsRewrite(text)) return text;
+  console.log(`[bizDescrip] ${companyName}: output in company voice, rewriting to third person`);
+  try {
+    const out = await rewriteBizDescrip(companyName, text);
+    return out && !isBizDescripUnknown(out) ? out : text;
+  } catch (err) {
+    console.warn(`[bizDescrip] rewrite failed for ${companyName}:`, err instanceof Error ? err.message : err);
+    return text;
+  }
+}
+
 function isBizDescripUnknown(text: string): boolean {
   return !text.trim() || text.toLowerCase().includes('no business description can be ascertained');
 }
@@ -719,6 +760,7 @@ ${linkedinUrl ? '3' : '2'}. If the website cannot be fetched (sites often block 
 IDENTITY CHECK — company names are often shared by unrelated businesses. Only use a source that is clearly about the company at ${companyDomain}${linkedinUrl ? ' or the LinkedIn page above' : ''}. Discard anything about a similarly named company elsewhere.
 
 THEN WRITE a 100-200 word profile (hard limit; count before finalizing) covering, in flowing prose: what it sells or does, who it serves and where, and its scale or history if a source states it. No headers, bullets, markdown, or source list. Output ONLY the profile text — no preamble such as "Based on my research". Do not use marketing taglines as descriptive content.
+VOICE: write as an independent analyst, third person ("${companyName}" or "the company"), never "we", "our" or "us". The LinkedIn About section and the company's own pages are written in the company's voice: use them as facts to paraphrase, never copy their sentences. Leave out mission statements, founder quotes, community guidelines, phone numbers, URLs and contact details.
 
 If, after researching, you found nothing verifiable about this specific company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"`;
 
@@ -777,11 +819,11 @@ If you are not confident which specific company this refers to, or lack enough t
   const systemPrompt = `You are a business intelligence analyst who writes concise, accurate company descriptions from training knowledge alone — this module has no live research or web access, so never imply otherwise (never say "according to their website," "as listed on LinkedIn," etc.) and never invent a specific figure or fact you are not confident of. If you cannot confidently identify or describe the company, respond with exactly: "No business description can be ascertained." — nothing else. Write in natural business language without hyphens, dashes, or arrows in sentences (use "and" instead of "/" or "&", write dates as "2024 to 2025" not "2024–2025"). ${getRecencyDirective()} ${WRITING_DIRECTIVE}`;
 
   const known = stripLeadingNarration(await claudeCreateDirect(systemPrompt, userPrompt, 1200, SYNTHESIS_MODEL));
-  if (!isBizDescripUnknown(known)) return known;
+  if (!isBizDescripUnknown(known)) return ensureThirdPerson(companyName, known);
 
   // Tier 1 could not place the company — go and look instead of giving up.
   const researched = stripLeadingNarration(await researchBizDescrip(companyName, companyDomain, linkedinUrl));
-  return researched || BIZ_DESCRIP_UNKNOWN;
+  return researched ? ensureThirdPerson(companyName, researched) : BIZ_DESCRIP_UNKNOWN;
 }
 
 // ── Benchmarking Table Synthesis ─────────────────────────────────────────────
