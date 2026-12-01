@@ -63,4 +63,12 @@ describe('cleanup after removal', () => {
     const { payload } = await verifySourceLinks({ source: 'Nucor 2025 Form 10-K, https://made.up/x ; Reuters, January 2026' }, new Set<string>());
     expect(payload.source).toBe('Nucor 2025 Form 10-K; Reuters, January 2026');
   });
+
+  it('publishes the real page, never the vertexaisearch wrapper', async () => {
+    const w = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC123';
+    const { payload } = await verifySourceLinks({ source: w, text: `See [Reuters](${w}).` }, new Set([w]));
+    expect(JSON.stringify(payload)).not.toContain('vertexaisearch');
+    expect(payload.source).toBe('https://www.reuters.com/real-story');
+    expect(payload.text).toBe('See [Reuters](https://www.reuters.com/real-story).');
+  });
 });

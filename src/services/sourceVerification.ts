@@ -75,13 +75,16 @@ function collectUrls(node: unknown, key: string | undefined, out: Set<string>): 
   }
 }
 
-function rewrite(node: unknown, key: string | undefined, good: Set<string>): unknown {
+function rewrite(node: unknown, key: string | undefined, good: Set<string>, swap: Map<string, string> = new Map()): unknown {
   if (key && IDENTITY_KEYS.has(key)) return node;
   if (typeof node === 'string') {
     if (!/https?:\/\//.test(node)) return node;
     const isSourceField = !!key && SOURCE_KEY.test(key);
-    let text = node.replace(MD_LINK, (m, label: string, url: string) => (good.has(url) ? m : label));
-    text = text.replace(URL_IN_TEXT, (u) => (good.has(u) ? u : ''));
+    // A redirect wrapper (Gemini's vertexaisearch.cloud.google.com links) is
+    // published as the real page it leads to, never as the wrapper.
+    let text = node.replace(MD_LINK, (m, label: string, url: string) => (good.has(url) ? `[${label}](${swap.get(url) ?? url})` : label));
+    const landedGood = new Set([...good].map((u) => swap.get(u)).filter(Boolean));
+    text = text.replace(URL_IN_TEXT, (u) => (good.has(u) ? swap.get(u) ?? u : landedGood.has(u) ? u : ''));
     // Tidy separators left behind by removed links.
     text = text.split('|').map((p) => p.replace(/[^:|]*:\s*$/, '').trim()).filter(Boolean).join(' | ');
     text = text.replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;])/g, '$1')
@@ -95,7 +98,7 @@ function rewrite(node: unknown, key: string | undefined, good: Set<string>): unk
     return text;
   }
   if (Array.isArray(node)) {
-    const mapped = node.map((n) => rewrite(n, key, good));
+    const mapped = node.map((n) => rewrite(n, key, good, swap));
     // In a list of citations, drop entries emptied or reduced to the placeholder.
     return key && SOURCE_KEY.test(key)
       ? mapped.filter((n) => !(typeof n === 'string' && (n === '' || n === NO_VERIFIED_SOURCE)))
@@ -103,7 +106,7 @@ function rewrite(node: unknown, key: string | undefined, good: Set<string>): unk
   }
   if (node && typeof node === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) out[k] = rewrite(v, k, good);
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) out[k] = rewrite(v, k, good, swap);
     return out;
   }
   return node;
@@ -133,12 +136,17 @@ export async function verifySourceLinks<T>(payload: T, observed: Set<string> | u
   let notRetrieved = 0;
   let landedPages: Set<string> | null = null;
   const seen = observed ? new Set([...observed].map(normUrl)) : undefined;
+  const swap = new Map<string, string>();
   for (const url of cited) {
-    let ok = !seen || seen.has(normUrl(url));
-    if (!ok && isRedirectWrapper(url)) {
+    if (isRedirectWrapper(url)) {
+      // Never publish a wrapper: keep it only as the page it resolves to.
       const landed = await resolveFinalUrl(url).catch(() => undefined);
-      ok = !!landed && seen!.has(normUrl(landed));
+      if (!landed) { notRetrieved++; continue; }
+      swap.set(url, landed);
     }
+    let ok = !seen || seen.has(normUrl(url));
+    const landedUrl = swap.get(url);
+    if (!ok && landedUrl) ok = seen!.has(normUrl(landedUrl));
     if (!ok && observed) {
       // Gemini records its sources as Google redirect links, while the report
       // cites the page they lead to: resolve those once and compare.
@@ -147,10 +155,11 @@ export async function verifySourceLinks<T>(payload: T, observed: Set<string> | u
     }
     if (ok) retrieved.push(url); else notRetrieved++;
   }
-  const live = retrieved.length ? await checkAllLive(retrieved) : new Map<string, boolean>();
-  const good = new Set(retrieved.filter((u) => live.get(u)));
+  const toCheck = retrieved.map((u) => swap.get(u) ?? u);
+  const live = toCheck.length ? await checkAllLive(toCheck) : new Map<string, boolean>();
+  const good = new Set(retrieved.filter((u) => live.get(swap.get(u) ?? u)));
   return {
-    payload: rewrite(payload, undefined, good) as T,
+    payload: rewrite(payload, undefined, good, swap) as T,
     stats: { cited: cited.size, kept: good.size, notRetrieved, dead: retrieved.length - good.size },
   };
 }
