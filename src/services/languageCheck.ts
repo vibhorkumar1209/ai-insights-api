@@ -1,4 +1,5 @@
 import { claudeCreateDirect, FAST_MODEL } from './claudeAI';
+import { BIZ_MAX_WORDS, BIZ_MIN_WORDS, wordCount } from './bizDescripText';
 
 // Language check: the last step before any module's output is published.
 // Every finished report passes through here (see middleware/languageCheck.ts),
@@ -124,6 +125,9 @@ export function acceptRewrite(original: string, rewrite: unknown): string | null
   if (typeof rewrite !== 'string' || !rewrite.trim()) return null;
   const ratio = rewrite.length / original.length;
   if (ratio < 0.4 || ratio > 1.5) return null;
+  // Text written to a length (Biz Descrip is 100 to 150 words) must stay in it.
+  const before = wordCount(original), after = wordCount(rewrite);
+  if (after > Math.max(before, BIZ_MAX_WORDS) || (before >= BIZ_MIN_WORDS && after < BIZ_MIN_WORDS)) return null;
   const have = rewrite.replace(/,(?=\d{3}\b)/g, '');
   for (const n of numbers(original)) {
     if (!have.includes(n.replace(/,(?=\d{3}\b)/g, ''))) return null;

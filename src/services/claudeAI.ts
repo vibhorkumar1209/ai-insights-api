@@ -1,4 +1,5 @@
 import { recordResearchLinks } from './sourceVerification';
+import { BIZ_MAX_WORDS, extractProfile, trimToWords, wordCount } from './bizDescripText';
 import Anthropic from '@anthropic-ai/sdk';
 import { logClaudeUsage, getCallerLabel } from './usageLogger';
 import { themeContextBlock, DISCOVERY_PARAMS } from './themeDiscovery';
@@ -691,7 +692,7 @@ export function stripBizDescripMeta(text: string): string {
 }
 
 export function stripLeadingNarration(text: string): string {
-  const paragraphs = stripBizDescripMeta(text).split(/\n\s*\n/);
+  const paragraphs = stripBizDescripMeta(extractProfile(stripBizDescripMeta(text))).split(/\n\s*\n/);
   while (paragraphs.length > 1) {
     const first = paragraphs[0].trim();
     if (first.split(/\s+/).length > 25 || !NARRATION_OPENER.test(first)) break;
@@ -703,7 +704,8 @@ export function stripLeadingNarration(text: string): string {
 // A company's own "About" text (LinkedIn, website) is first person, marketing
 // voice, and often carries housekeeping: community guidelines, phone numbers,
 // links. Research can pass it through almost verbatim. These are the tells.
-const FIRST_PERSON = /\b(we|we're|we've|we'll|our|ours|us)\b/i;
+// "us" is lower case only, so the country "US" does not count.
+const FIRST_PERSON = /\b(?:[Ww]e(?:'re|'ve|'ll)?|[Oo]urs?|us)\b/;
 const HOUSEKEEPING = /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|ly|io|net|org)\/\S+|\b1-8\d{2}-|\(\d{3}\)\s?\d{3}|community guidelines|when you engage with us|contact (us|the)|monday through friday|follow us|\bclick\b/i;
 
 export function bizDescripNeedsRewrite(text: string): boolean {
@@ -713,7 +715,7 @@ export function bizDescripNeedsRewrite(text: string): boolean {
 const BIZ_REWRITE_SYSTEM = `You rewrite company descriptions into neutral, third person business profiles written by an independent analyst. ${WRITING_DIRECTIVE}`;
 
 async function rewriteBizDescrip(companyName: string, draft: string): Promise<string> {
-  const user = `Rewrite this text about "${companyName}" as a 100 to 200 word third person business profile.
+  const user = `Rewrite this text about "${companyName}" as a third person business profile of 100 to 150 words (aim for 125, never above 150).
 
 RULES
 - Third person only: "${companyName}" or "the company". Never "we", "our", "us".
@@ -721,17 +723,22 @@ RULES
 - Do not copy sentences. Paraphrase in plain analyst language.
 - Drop slogans, mission statements, founder quotes, community guidelines, phone numbers, URLs, opening hours and contact instructions.
 - Use only facts present in the text. Add nothing.
-- Output only the profile, no preamble.
+- Output only the profile, inside <profile></profile> tags.
 
 TEXT:
 ${draft.slice(0, 4000)}`;
   return stripLeadingNarration(await claudeCreateDirect(BIZ_REWRITE_SYSTEM, user, 800, SYNTHESIS_MODEL));
 }
 
-/** Final gate: anything still in company voice or carrying housekeeping is rewritten once. */
-async function ensureThirdPerson(companyName: string, text: string): Promise<string> {
-  if (isBizDescripUnknown(text) || !bizDescripNeedsRewrite(text)) return text;
-  console.log(`[bizDescrip] ${companyName}: output in company voice, rewriting to third person`);
+/** Final gate: third person and at most 150 words. One rewrite, then a hard trim. */
+async function finishBizDescrip(companyName: string, text: string): Promise<string> {
+  if (isBizDescripUnknown(text)) return BIZ_DESCRIP_UNKNOWN;
+  return trimToWords(await rewriteIfNeeded(companyName, text));
+}
+
+async function rewriteIfNeeded(companyName: string, text: string): Promise<string> {
+  if (!bizDescripNeedsRewrite(text) && wordCount(text) <= BIZ_MAX_WORDS) return text;
+  console.log(`[bizDescrip] ${companyName}: ${wordCount(text)} words or company voice, rewriting`);
   try {
     const out = await rewriteBizDescrip(companyName, text);
     return out && !isBizDescripUnknown(out) ? out : text;
@@ -759,7 +766,7 @@ ${linkedinUrl ? '3' : '2'}. If the website cannot be fetched (sites often block 
 
 IDENTITY CHECK — company names are often shared by unrelated businesses. Only use a source that is clearly about the company at ${companyDomain}${linkedinUrl ? ' or the LinkedIn page above' : ''}. Discard anything about a similarly named company elsewhere.
 
-THEN WRITE a 100-200 word profile (hard limit; count before finalizing) covering, in flowing prose: what it sells or does, who it serves and where, and its scale or history if a source states it. No headers, bullets, markdown, or source list. Output ONLY the profile text — no preamble such as "Based on my research". Do not use marketing taglines as descriptive content.
+THEN WRITE a 100-150 word profile (hard limit, aim for 125) covering, in flowing prose: what it sells or does, who it serves and where, and its scale or history if a source states it. No headers, bullets, markdown, or source list. Write the profile once, inside <profile></profile> tags, with no drafts, word counts or comments. Do not use marketing taglines as descriptive content.
 VOICE: write as an independent analyst, third person ("${companyName}" or "the company"), never "we", "our" or "us". The LinkedIn About section and the company's own pages are written in the company's voice: use them as facts to paraphrase, never copy their sentences. Leave out mission statements, founder quotes, community guidelines, phone numbers, URLs and contact details.
 
 If, after researching, you found nothing verifiable about this specific company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"`;
@@ -803,9 +810,9 @@ export async function generateBizDescrip(
 
   const userPrompt = `${identityAnchor}
 
-Using only your own training knowledge (no external research is performed for this module), write a 100-200 word description of what this company does.
+Using only your own training knowledge (no external research is performed for this module), write a 100-150 word description of what this company does.
 
-WORD COUNT IS A HARD LIMIT: 100-200 words. Count silently before finalizing — trim detail if over, add a genuinely relevant fact (not filler) if under. Never mention the word count, and output ONLY the description itself: no preamble such as "Here is the profile".
+WORD COUNT IS A HARD LIMIT: 100-150 words, aim for 125. Count silently before finalizing — trim detail if over, add a genuinely relevant fact (not filler) if under. Never mention the word count, and output ONLY the description itself, once, inside <profile></profile> tags.
 
 Cover, in flowing prose (not a checklist):
 - Core products and services — its primary lines of business; name the most significant ones rather than an exhaustive list
@@ -819,11 +826,11 @@ If you are not confident which specific company this refers to, or lack enough t
   const systemPrompt = `You are a business intelligence analyst who writes concise, accurate company descriptions from training knowledge alone — this module has no live research or web access, so never imply otherwise (never say "according to their website," "as listed on LinkedIn," etc.) and never invent a specific figure or fact you are not confident of. If you cannot confidently identify or describe the company, respond with exactly: "No business description can be ascertained." — nothing else. Write in natural business language without hyphens, dashes, or arrows in sentences (use "and" instead of "/" or "&", write dates as "2024 to 2025" not "2024–2025"). ${getRecencyDirective()} ${WRITING_DIRECTIVE}`;
 
   const known = stripLeadingNarration(await claudeCreateDirect(systemPrompt, userPrompt, 1200, SYNTHESIS_MODEL));
-  if (!isBizDescripUnknown(known)) return ensureThirdPerson(companyName, known);
+  if (!isBizDescripUnknown(known)) return finishBizDescrip(companyName, known);
 
   // Tier 1 could not place the company — go and look instead of giving up.
   const researched = stripLeadingNarration(await researchBizDescrip(companyName, companyDomain, linkedinUrl));
-  return researched ? ensureThirdPerson(companyName, researched) : BIZ_DESCRIP_UNKNOWN;
+  return finishBizDescrip(companyName, researched);
 }
 
 // ── Benchmarking Table Synthesis ─────────────────────────────────────────────
