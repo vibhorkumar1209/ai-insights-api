@@ -40,3 +40,20 @@ export function trimToWords(text: string, max = BIZ_MAX_WORDS): string {
   }
   return kept.length ? kept.join(' ') : `${text.split(/\s+/).slice(0, max).join(' ').replace(/[,;:.]+$/, '')}.`;
 }
+
+// Sentences about the search instead of the company: "No details regarding its
+// products are disclosed", "a similarly named entity exists".
+const SEARCH_REPORT = [
+  /^(?=.*\b(?:no|not|nothing|limited|little)\b)(?=.*\b(?:information|details|profile|registry entries|directory listings|news coverage|sources)\b)(?=.*\b(?:available|disclosed|identified|found|established|confirmed|verified)\b)/i,
+  /\b(?:web)?site is (?:currently )?under construction|\bplaceholder page\b/i,
+  /\bsimilarly named\b|\bunrelated (?:company|entity|business)\b/i,
+];
+
+/** The text without those sentences; empty when little else is left. */
+export function dropSearchReport(text: string): string {
+  const all = text.split(SENTENCE_BREAK);
+  const kept = all.filter((s) => !SEARCH_REPORT.some((re) => re.test(s)));
+  if (kept.length === all.length) return text;
+  const out = kept.join(' ');
+  return wordCount(out) >= 12 ? out : '';
+}

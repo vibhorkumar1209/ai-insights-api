@@ -1,6 +1,6 @@
 import { recordResearchLinks } from './sourceVerification';
 import { firstUsable } from './hedge';
-import { BIZ_MAX_WORDS, extractProfile, trimToWords, wordCount } from './bizDescripText';
+import { BIZ_MAX_WORDS, dropSearchReport, extractProfile, trimToWords, wordCount } from './bizDescripText';
 import Anthropic from '@anthropic-ai/sdk';
 import { logClaudeUsage, getCallerLabel } from './usageLogger';
 import { themeContextBlock, DISCOVERY_PARAMS } from './themeDiscovery';
@@ -721,7 +721,7 @@ ${draft.slice(0, 4000)}`;
 /** Final gate: third person and at most 150 words. One rewrite, then a hard trim. */
 async function finishBizDescrip(companyName: string, text: string): Promise<string> {
   if (isBizDescripUnknown(text)) return BIZ_DESCRIP_UNKNOWN;
-  return trimToWords(await rewriteIfNeeded(companyName, text));
+  return trimToWords(dropSearchReport(await rewriteIfNeeded(companyName, text)));
 }
 
 async function rewriteIfNeeded(companyName: string, text: string): Promise<string> {
@@ -786,7 +786,7 @@ async function researchBizDescripWider(companyName: string, companyDomain: strin
   const query = `Find factual information about the company "${companyName}", website ${companyDomain}${linkedinUrl ? `, LinkedIn ${linkedinUrl}` : ''}: products and services, customers and markets, location, ownership, founding year, size. Check its website, business registries, directories, trade listings and news. Company names are often shared: use only sources clearly about the company at ${companyDomain}. Report only facts a source states. If no source is about this company, say so.`;
   const write = async (facts: string): Promise<string> => {
     if (!facts.trim()) return '';
-    return stripLeadingNarration(await claudeCreateDirect(BIZ_REWRITE_SYSTEM, `Write a third person business profile of "${companyName}" (${companyDomain}) from the research below: 100 to 150 words, or shorter if the facts are few. Use only facts stated about this specific company, add nothing, and leave out URLs and contact details. Output only the profile, inside <profile></profile> tags. If the research has no facts about this company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"
+    return stripLeadingNarration(await claudeCreateDirect(BIZ_REWRITE_SYSTEM, `Write a third person business profile of "${companyName}" (${companyDomain}) from the research below: 100 to 150 words, or shorter if the facts are few. Use only facts stated about this specific company, add nothing, and leave out URLs and contact details. Output only the profile, inside <profile></profile> tags. Never write about the search itself, what could not be found, or other companies with similar names. If the research does not state what this company does, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"
 
 RESEARCH:
 ${facts.slice(0, 12000)}`, 800, SYNTHESIS_MODEL));
