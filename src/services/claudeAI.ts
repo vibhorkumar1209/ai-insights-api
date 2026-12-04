@@ -1,4 +1,5 @@
 import { recordResearchLinks } from './sourceVerification';
+import { firstUsable } from './hedge';
 import { BIZ_MAX_WORDS, extractProfile, trimToWords, wordCount } from './bizDescripText';
 import Anthropic from '@anthropic-ai/sdk';
 import { logClaudeUsage, getCallerLabel } from './usageLogger';
@@ -631,26 +632,11 @@ If you cannot find sufficient verifiable information, respond only with: "No bus
 
 // ── Biz Descrip (Claude API only — no Parallel.AI/Gemini) ────────────────────
 //
-// Two tiers, both on the Claude API:
-//
-//  1. Training knowledge. Instant and cheap, and enough for any company large
-//     enough to be in the model's training data.
-//  2. Web research, only when tier 1 cannot describe the company. Claude's
-//     server-side web_fetch reads the company's own site (and its LinkedIn
-//     page when supplied), with web_search as the fallback when a site blocks
-//     automated fetchers — common for small businesses.
-//
-// This originally stopped at tier 1, on the stated basis that a plain Claude
-// API call had no way to browse a URL. That stopped being true when the API
-// gained server-side web tools, and it is the whole reason small companies
-// came back as "No business description can be ascertained": the model was
-// asked to describe from memory companies it had never seen, while their
-// websites were sitting there live. Tier 2 also finally honours the original
-// requirement that a supplied LinkedIn URL "must be used" — before, it could
-// only ever be an identity hint.
-//
-// Tier 2 runs only on a tier-1 miss, so larger companies keep today's speed
-// and cost; the research path costs roughly $0.08 and ~20s per company.
+// Every description is researched live with Claude's web tools: the company's
+// own site, its LinkedIn page when supplied, and search. It used to be written
+// from training knowledge for well-known companies, which was faster but got
+// facts wrong (Ventura Foods' owners). There is deliberately no fallback to
+// memory: if the web gives nothing, the answer is BIZ_DESCRIP_UNKNOWN.
 const BIZ_DESCRIP_UNKNOWN = 'No business description can be ascertained.';
 
 // Second guard against model narration, for when it lands inside the final
@@ -766,39 +752,22 @@ ${linkedinUrl ? '3' : '2'}. If the website cannot be fetched (sites often block 
 
 IDENTITY CHECK — company names are often shared by unrelated businesses. Only use a source that is clearly about the company at ${companyDomain}${linkedinUrl ? ' or the LinkedIn page above' : ''}. Discard anything about a similarly named company elsewhere.
 
-THEN WRITE a 100-150 word profile (hard limit, aim for 125) covering, in flowing prose: what it sells or does, who it serves and where, and its scale or history if a source states it. No headers, bullets, markdown, or source list. Write the profile once, inside <profile></profile> tags, with no drafts, word counts or comments. Do not use marketing taglines as descriptive content.
+THEN WRITE a 100-150 word profile (hard limit, aim for 125) covering, in flowing prose: what it sells or does, who it serves and where, and its ownership, scale or history if a source states it. Never mention the web address. No headers, bullets, markdown, or source list. Write the profile once, inside <profile></profile> tags, with no drafts, word counts or comments. Do not use marketing taglines as descriptive content.
 VOICE: write as an independent analyst, third person ("${companyName}" or "the company"), never "we", "our" or "us". The LinkedIn About section and the company's own pages are written in the company's voice: use them as facts to paraphrase, never copy their sentences. Leave out mission statements, founder quotes, community guidelines, phone numbers, URLs and contact details.
 
 If, after researching, you found nothing verifiable about this specific company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"`;
 
-  // Budgets come from measurement, not an estimate. Four parallel runs took
-  // 23s to 58s, all successful; an earlier 75s budget was sized off a single
-  // 20s run and aborted on the normal tail. 150s clears the observed spread
-  // with margin. The search-only retry covers the remaining failure mode —
-  // an attempt that stalls outright — so one bad run cannot fail the job.
-  // (Haiku would be cheaper, but it rejects these web tool versions with a
-  // 400, so research has to run on the synthesis model.)
-  try {
-    const { text } = await claudeWithWebResearch(system, user, 2500, SYNTHESIS_MODEL, {
-      maxSearches: 2,
-      maxFetches: linkedinUrl ? 3 : 2,
-      maxContentTokensPerFetch: 3000,
-      timeoutMs: 150_000,
-      source: 'generateBizDescrip.research',
-    });
-    if (!isBizDescripUnknown(text)) return text;
-    // Fetch-based attempt ran but found nothing usable; search can still help.
-  } catch (err) {
-    console.warn(`[bizDescrip] research with fetch failed for ${companyName}, retrying search-only:`, err instanceof Error ? err.message : err);
-  }
-
-  const { text } = await claudeWithWebResearch(system, user, 2500, SYNTHESIS_MODEL, {
-    maxSearches: 3,
-    maxFetches: 0,
-    timeoutMs: 150_000,
-    source: 'generateBizDescrip.research.searchOnly',
-  });
-  return text;
+  // Most runs take 23s to 58s, but a fetch can stall outright. After 60s a
+  // search-only attempt on the original search tool starts alongside, so a
+  // stalled run no longer fails the job.
+  const run = async (opts: WebResearchOptions) =>
+    stripLeadingNarration((await claudeWithWebResearch(system, user, 2500, SYNTHESIS_MODEL, { timeoutMs: 150_000, ...opts })).text);
+  return firstUsable(
+    () => run({ maxSearches: 2, maxFetches: linkedinUrl ? 3 : 2, maxContentTokensPerFetch: 3000, source: 'generateBizDescrip.research' }),
+    () => run({ maxSearches: 3, maxFetches: 0, legacySearch: true, source: 'generateBizDescrip.research.searchOnly' }),
+    (text) => !isBizDescripUnknown(text),
+    60_000,
+  );
 }
 
 export async function generateBizDescrip(
@@ -806,31 +775,7 @@ export async function generateBizDescrip(
   companyDomain: string,
   linkedinUrl?: string
 ): Promise<string> {
-  const identityAnchor = `COMPANY TO DESCRIBE: "${companyName}", operating at the domain ${companyDomain}.${linkedinUrl ? ` Its LinkedIn company page is ${linkedinUrl} — treat this as a second, authoritative identity signal alongside the domain: if you recall a different company under a similar name that does NOT match both this domain and this LinkedIn page, discard that recollection entirely.` : ''} Company names are frequently shared by unrelated businesses — confirm you are describing the specific company identified by ${linkedinUrl ? 'the domain AND LinkedIn page above' : 'the domain above'} before writing anything.`;
-
-  const userPrompt = `${identityAnchor}
-
-Using only your own training knowledge (no external research is performed for this module), write a 100-150 word description of what this company does.
-
-WORD COUNT IS A HARD LIMIT: 100-150 words, aim for 125. Count silently before finalizing — trim detail if over, add a genuinely relevant fact (not filler) if under. Never mention the word count, and output ONLY the description itself, once, inside <profile></profile> tags.
-
-Cover, in flowing prose (not a checklist):
-- Core products and services — its primary lines of business; name the most significant ones rather than an exhaustive list
-- Industry and primary markets it serves
-- What differentiates it competitively, if you know something specific (skip this rather than writing something generic)
-- Approximate scale (revenue, employees, geographic footprint) ONLY if you are confident of the figure — omit rather than guess or use outdated numbers you're unsure of
-
-Write it as a standalone profile a reader unfamiliar with the company could read once and understand what it does and why it matters. Professional business language, third person, no headers, bullet points, or markdown. Do NOT use the company's marketing tagline or mission statement as descriptive content — only factual, operating information. Do NOT claim to have visited or read the LinkedIn page or domain above — they are identity anchors for you to confirm which company you mean, not sources you fetched.
-If you are not confident which specific company this refers to, or lack enough training knowledge to describe it, respond only with: "No business description can be ascertained."`;
-
-  const systemPrompt = `You are a business intelligence analyst who writes concise, accurate company descriptions from training knowledge alone — this module has no live research or web access, so never imply otherwise (never say "according to their website," "as listed on LinkedIn," etc.) and never invent a specific figure or fact you are not confident of. If you cannot confidently identify or describe the company, respond with exactly: "No business description can be ascertained." — nothing else. Write in natural business language without hyphens, dashes, or arrows in sentences (use "and" instead of "/" or "&", write dates as "2024 to 2025" not "2024–2025"). ${getRecencyDirective()} ${WRITING_DIRECTIVE}`;
-
-  const known = stripLeadingNarration(await claudeCreateDirect(systemPrompt, userPrompt, 1200, SYNTHESIS_MODEL));
-  if (!isBizDescripUnknown(known)) return finishBizDescrip(companyName, known);
-
-  // Tier 1 could not place the company — go and look instead of giving up.
-  const researched = stripLeadingNarration(await researchBizDescrip(companyName, companyDomain, linkedinUrl));
-  return finishBizDescrip(companyName, researched);
+  return finishBizDescrip(companyName, await researchBizDescrip(companyName, companyDomain, linkedinUrl));
 }
 
 // ── Benchmarking Table Synthesis ─────────────────────────────────────────────

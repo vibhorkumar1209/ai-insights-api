@@ -5,13 +5,8 @@ import { generateBizDescrip } from './claudeAI';
 // ── In-memory job store ───────────────────────────────────────────────────────
 //
 // New, separate module from Business Description (blocked as of 2026-08-27 —
-// see routes/businessDescription.ts) — not a re-enable of it. Claude-only:
-// a single call, no Parallel.AI/Gemini research step, so this is fast (a
-// single Claude round-trip) and has none of the multi-provider surface the
-// blocked module had. Still uses the async job + SSE pattern every other
-// module uses (rather than a blocking request) for consistency and because
-// it costs nothing here — the single Claude call already completes in a few
-// seconds.
+// see routes/businessDescription.ts), not a re-enable of it. Claude only:
+// one web-researched call, usually 20 to 60 seconds.
 
 const jobs = new Map<string, BizDescripResult>();
 
@@ -68,9 +63,9 @@ export async function runBizDescrip(jobId: string, input: BizDescripInput): Prom
       linkedinUrl: input.linkedinUrl,
       status: 'synthesizing',
       progress: 30,
-      currentStep: `Writing description for ${input.companyName}...`,
+      currentStep: `Researching ${input.companyName}...`,
     });
-    emit(jobId, 'progress', { progress: 30, currentStep: `Writing description for ${input.companyName}...` });
+    emit(jobId, 'progress', { progress: 30, currentStep: `Researching ${input.companyName}...` });
 
     const description = await generateBizDescrip(input.companyName, input.companyDomain, input.linkedinUrl);
 
