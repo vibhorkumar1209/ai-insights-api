@@ -754,7 +754,7 @@ interface GeminiGroundingSource {
   uri: string;
 }
 
-async function runGeminiGroundedSearch(prompt: string, source: string): Promise<{ text: string; sources: GeminiGroundingSource[] }> {
+export async function runGeminiGroundedSearch(prompt: string, source: string): Promise<{ text: string; sources: GeminiGroundingSource[] }> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     console.warn('GEMINI_API_KEY not set — skipping Gemini grounded search');

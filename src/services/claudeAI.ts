@@ -636,7 +636,9 @@ If you cannot find sufficient verifiable information, respond only with: "No bus
 // own site, its LinkedIn page when supplied, and search. It used to be written
 // from training knowledge for well-known companies, which was faster but got
 // facts wrong (Ventura Foods' owners). There is deliberately no fallback to
-// memory: if the web gives nothing, the answer is BIZ_DESCRIP_UNKNOWN.
+// memory. If Claude's search finds nothing, Gemini and Parallel.AI look too;
+// if they find nothing either, the caller gets limitedProfile(). The marker
+// below is internal and is never published.
 const BIZ_DESCRIP_UNKNOWN = 'No business description can be ascertained.';
 
 // Second guard against model narration, for when it lands inside the final
@@ -755,7 +757,7 @@ IDENTITY CHECK — company names are often shared by unrelated businesses. Only 
 THEN WRITE a 100-150 word profile (hard limit, aim for 125) covering, in flowing prose: what it sells or does, who it serves and where, and its ownership, scale or history if a source states it. Never mention the web address. No headers, bullets, markdown, or source list. Write the profile once, inside <profile></profile> tags, with no drafts, word counts or comments. Do not use marketing taglines as descriptive content.
 VOICE: write as an independent analyst, third person ("${companyName}" or "the company"), never "we", "our" or "us". The LinkedIn About section and the company's own pages are written in the company's voice: use them as facts to paraphrase, never copy their sentences. Leave out mission statements, founder quotes, community guidelines, phone numbers, URLs and contact details.
 
-If, after researching, you found nothing verifiable about this specific company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"`;
+If public information is thin, write a shorter profile from whatever you verified; even two sentences are useful. Only if no source at all is about this specific company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"`;
 
   // Most runs take 23s to 58s, but a fetch can stall outright. After 60s a
   // search-only attempt on the original search tool starts alongside, so a
@@ -770,12 +772,59 @@ If, after researching, you found nothing verifiable about this specific company,
   );
 }
 
+/** Nothing public was found: say only what the caller's own input supports. */
+export function limitedProfile(companyName: string, companyDomain: string): string {
+  const site = companyDomain.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/.*$/, '');
+  return `${companyName} is associated with the website ${site}. Little public information is available about its products, customers or size.`;
+}
+
+// Second round, only when Claude's own search found nothing or failed: other
+// search engines index small companies differently.
+async function researchBizDescripWider(companyName: string, companyDomain: string, linkedinUrl?: string): Promise<string> {
+  // Lazy import: parallelAI imports this module.
+  const { runGeminiGroundedSearch, runResearchQuery } = await import('./parallelAI');
+  const query = `Find factual information about the company "${companyName}", website ${companyDomain}${linkedinUrl ? `, LinkedIn ${linkedinUrl}` : ''}: products and services, customers and markets, location, ownership, founding year, size. Check its website, business registries, directories, trade listings and news. Company names are often shared: use only sources clearly about the company at ${companyDomain}. Report only facts a source states. If no source is about this company, say so.`;
+  const write = async (facts: string): Promise<string> => {
+    if (!facts.trim()) return '';
+    return stripLeadingNarration(await claudeCreateDirect(BIZ_REWRITE_SYSTEM, `Write a third person business profile of "${companyName}" (${companyDomain}) from the research below: 100 to 150 words, or shorter if the facts are few. Use only facts stated about this specific company, add nothing, and leave out URLs and contact details. Output only the profile, inside <profile></profile> tags. If the research has no facts about this company, respond with exactly: "${BIZ_DESCRIP_UNKNOWN}"
+
+RESEARCH:
+${facts.slice(0, 12000)}`, 800, SYNTHESIS_MODEL));
+  };
+  const limit = <T>(p: Promise<T>): Promise<T> => {
+    let timer: NodeJS.Timeout;
+    return Promise.race([p, new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new Error('Research timed out')), 120_000); })])
+      .finally(() => clearTimeout(timer));
+  };
+  return firstUsable(
+    () => limit((async () => {
+      const { text, sources } = await runGeminiGroundedSearch(query, 'generateBizDescrip.gemini');
+      return write(sources.length ? text : '');
+    })()),
+    () => limit(runResearchQuery(query).then(write)),
+    (text) => !isBizDescripUnknown(text),
+    20_000,
+  );
+}
+
 export async function generateBizDescrip(
   companyName: string,
   companyDomain: string,
   linkedinUrl?: string
 ): Promise<string> {
-  return finishBizDescrip(companyName, await researchBizDescrip(companyName, companyDomain, linkedinUrl));
+  let failure: unknown;
+  for (const research of [researchBizDescrip, researchBizDescripWider]) {
+    try {
+      const text = await finishBizDescrip(companyName, await research(companyName, companyDomain, linkedinUrl));
+      if (!isBizDescripUnknown(text)) return text;
+    } catch (err) {
+      failure = err;
+      console.warn(`[bizDescrip] ${research.name} failed for ${companyName}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  // A search that broke proves nothing about the company: report the failure.
+  if (failure) throw failure;
+  return limitedProfile(companyName, companyDomain);
 }
 
 // ── Benchmarking Table Synthesis ─────────────────────────────────────────────
