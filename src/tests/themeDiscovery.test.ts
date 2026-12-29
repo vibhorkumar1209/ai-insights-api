@@ -56,3 +56,9 @@ describe('technology themes', () => {
     expect(themeContextBlock({ ...base, themeType: 'technology', focusTechnologies: 'GenAI' })).toContain('top priority');
   });
 });
+
+describe('business themes', () => {
+  it('makes key triggers the top priority', () => {
+    expect(themeContextBlock({ ...base, keyTriggers: 'new CEO' })).toContain('top priority');
+  });
+});

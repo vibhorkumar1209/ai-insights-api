@@ -991,12 +991,24 @@ export async function synthesizeThemes(
 - ${getRecencyDirective()}
 - ${WRITING_DIRECTIVE}`;
 
+  // Technology and Business themes are investments and initiatives, with the
+  // user's priority input first. Sustainability keeps the original layout.
   const isTech = input.themeType === 'technology';
-  const focus = isTech ? input.focusTechnologies?.trim() : undefined;
-  const themePlan = isTech ? `${techWindowInstruction()}EVERY THEME IS A TECHNOLOGY INVESTMENT: something ${input.companyName} is investing in now, or has announced or is expected to invest in over the coming years. Do not write themes about gaps, weaknesses, security incidents, breaches, or what the company has not disclosed. Never write a sentence about what is absent from the sources.
-${focus ? `FOCUS TECHNOLOGIES: ${focus}. The first themes (as many as the research supports, at least one) cover investments, projects and initiatives in these technologies. Then lay out the other technology themes.\n` : ''}Use these questions to inform the themes where the research shows an investment, but do not make them themes of their own:
+  const rules = isTech ? {
+    noun: 'TECHNOLOGY INVESTMENT', what: 'investing in', avoid: 'gaps, weaknesses, security incidents, breaches',
+    focus: input.focusTechnologies?.trim(), focusLabel: 'FOCUS TECHNOLOGIES', focusWhat: 'investments, projects and initiatives in these technologies',
+    title: `"The technology theme itself, 3-5 words, e.g. 'Generative AI in Customer Service' or 'SAP S/4HANA Migration'"`,
+    desc: `what ${input.companyName} is investing in, the technology and vendors, scope and scale, status and timeline`,
+  } : input.themeType === 'business' ? {
+    noun: 'STRATEGIC BUSINESS INITIATIVE OR INVESTMENT', what: 'pursuing or investing in', avoid: 'weaknesses, controversies, lawsuits, scandals, missed targets',
+    focus: input.keyTriggers?.trim(), focusLabel: 'KEY TRIGGERS', focusWhat: 'the initiatives and investments these trigger events relate to',
+    title: `"The business theme itself, 3-5 words, e.g. 'Expansion into Southeast Asia' or 'EV Platform Acquisition'"`,
+    desc: `what ${input.companyName} is doing or investing in, where, the scale and amounts, partners or targets, status and timeline`,
+  } : null;
+  const themePlan = rules ? `${techWindowInstruction()}EVERY THEME IS A ${rules.noun}: something ${input.companyName} is ${rules.what} now, or has announced or is expected to over the coming years. Do not write themes about ${rules.avoid}, or what the company has not disclosed; such events count only as context for an initiative launched in response. Never write a sentence about what is absent from the sources.
+${rules.focus ? `${rules.focusLabel}: ${rules.focus}. The first themes (as many as the research supports, at least one) cover ${rules.focusWhat}. Then lay out the other themes.\n` : ''}Use these questions to inform the themes where the research shows an initiative, but do not make them themes of their own:
 ${discovery.map((d, i) => `${i + 1}. ${d.parameter}: ${d.question}`).join('\n')}
-Order the themes by expected impact on ${input.companyName}, ${focus ? 'after the focus technology themes, ' : ''}for 6-8 themes in total.` : `The analysis MUST answer these discovery questions. Make each one a theme of its own (named for what you found, not for the question), placed first, in this order:
+Order the themes by expected impact on ${input.companyName}, ${rules.focus ? `after the ${rules.focusLabel.toLowerCase()} themes, ` : ''}for 6-8 themes in total.` : `The analysis MUST answer these discovery questions. Make each one a theme of its own (named for what you found, not for the question), placed first, in this order:
 ${discovery.map((d, i) => `${i + 1}. ${d.parameter}: ${d.question}`).join('\n')}
 Then add the other most important ${config.label.toLowerCase()}, for 6-8 themes in total.`;
 
@@ -1014,10 +1026,10 @@ ${sourceUrls.length ? `\nSOURCE URLS (the only URLs you may cite; copy them exac
 Return a JSON array with EXACTLY this shape (one object per theme, 6-8 themes total):
 [
   {
-    "theme": ${isTech ? `"The technology theme itself, 3-5 words, e.g. 'Generative AI in Customer Service' or 'SAP S/4HANA Migration'"` : `"Short punchy theme name (3-5 words)"`},
-    "description": ${isTech ? `"3-4 bullet points (each starting with '• ' and separated by newlines) elaborating the theme: what ${input.companyName} is investing in, the technology and vendors, scope and scale, status and timeline."` : `"3-4 bullet points (each starting with '• ' and separated by newlines): what this theme means for ${input.companyName} — be specific, cite programmes, executives, or data from the research, with dates."`},
-    "examples": ${isTech ? `"Supporting instances: specific dated investments, projects, contracts or announcements from the time window | another instance | another instance"` : `"Concrete example 1 | Concrete example 2 | Concrete example 3"`},
-    "strategicImpact": ${isTech ? `"2-3 bullet points (each starting with '• ' and separated by newlines): how this investment is expected to impact ${input.companyName}: costs, revenue, speed, risk or competitive position."` : `"2-3 bullet points (each starting with '• ' and separated by newlines): the strategic significance and what it signals about ${input.companyName}'s direction."`},
+    "theme": ${rules ? rules.title : `"Short punchy theme name (3-5 words)"`},
+    "description": ${rules ? `"3-4 bullet points (each starting with '• ' and separated by newlines) elaborating the theme: ${rules.desc}."` : `"3-4 bullet points (each starting with '• ' and separated by newlines): what this theme means for ${input.companyName} — be specific, cite programmes, executives, or data from the research, with dates."`},
+    "examples": ${rules ? `"Supporting instances: specific dated investments, projects, contracts or announcements from the time window | another instance | another instance"` : `"Concrete example 1 | Concrete example 2 | Concrete example 3"`},
+    "strategicImpact": ${rules ? `"2-3 bullet points (each starting with '• ' and separated by newlines): how this is expected to impact ${input.companyName}: revenue, costs, growth, risk or competitive position."` : `"2-3 bullet points (each starting with '• ' and separated by newlines): the strategic significance and what it signals about ${input.companyName}'s direction."`},
     "source": "The exact URL(s) from SOURCE URLS that support this theme, separated by ' | '. Direct page URLs only."
   }
 ]`;

@@ -36,7 +36,7 @@ export function themeContextBlock(input: ThemeInput): string {
     lines.push(`INDUSTRY: ${t} operates in ${input.industry}. Look specifically for regulations, market shifts and competitive moves in ${input.industry} that affect ${t}.`);
   }
   if (input.keyTriggers) {
-    lines.push(`KEY TRIGGERS: Search specifically for evidence of these trigger events at ${t}, with dates: ${input.keyTriggers}.`);
+    lines.push(`KEY TRIGGERS (top priority): Search first and hardest for evidence of these trigger events at ${t}, with dates, and for the initiatives and investments they relate to: ${input.keyTriggers}.`);
   }
   if (input.focusTechnologies) {
     lines.push(`FOCUS TECHNOLOGIES (top priority): Search first and hardest for ${t}'s investments, projects and initiatives in: ${input.focusTechnologies}. Report named vendors, amounts, dates, status and plans for each before covering any other technology.`);
@@ -54,14 +54,14 @@ export function discoveryQuestionsBlock(input: ThemeInput): string {
     .join('\n');
 }
 
-/** Technology Themes: the past 24 months, plus anything announced for the years ahead. */
+/** Technology and Business Themes: the past 24 months, plus anything announced for the years ahead. */
 export function techWindowInstruction(now = new Date()): string {
   const fmt = (d: Date) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'long' });
   const start = new Date(now); start.setMonth(start.getMonth() - 24);
   return `TIME WINDOW: Today is ${fmt(now)}. Use only investments announced, started or reported from ${fmt(start)} onward, plus plans and expected investments for the coming years. Use older material only for a programme that is still running, and say so.\n\n`;
 }
 
-// A technology theme is an investment. Bullets about what the company has not
+// A technology or business theme is an investment or initiative. Bullets about what the company has not
 // disclosed, or about the sources themselves, are not.
 const ABSENCE = /\b(?:does|did|has|have) not (?:yet )?(?:publicly )?(?:disclose|name|communicate|announce|report)|\bno (?:publicly )?(?:disclosed|named)\b|\babsence of\b|\bnot (?:been )?publicly disclosed\b|\bavailable (?:primary )?sources\b/i;
 

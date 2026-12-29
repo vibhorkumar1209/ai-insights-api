@@ -1679,17 +1679,21 @@ export function buildThemeResearchQuery(
 ): string {
   const queries: Record<string, string> = {
     business: `
-${getSearchRecencyInstruction()}Research the strategic business priorities and growth initiatives of "${companyName}" for ${currentYearRangeLabel()}.
+${techWindowInstruction()}Research the strategic business INITIATIVES and INVESTMENTS of "${companyName}": what it is pursuing or investing in now, and what it has announced or is expected to pursue over the coming years.
 
-Report on the following areas, citing specific sources (annual reports, earnings calls, investor days, press releases, news):
-1. Revenue growth strategy and key markets or geographies being pursued
-2. M&A, strategic partnerships and alliance activity
-3. Major operational transformation or restructuring programmes
+For each initiative report: what it is, the business area, markets or geographies, amounts or scale if stated, partners or targets, the date announced, its status (planned, under way, completed) and the expected outcome or timeline. Cite specific sources (annual reports, earnings calls, investor days, press releases, news).
+
+Cover:
+1. Revenue growth strategy: new markets, geographies, products or segments
+2. M&A, divestments, strategic partnerships and alliances
+3. Operational transformation, cost or restructuring programmes
 4. Customer experience, go-to-market and commercial model changes
-5. Workforce strategy, talent priorities and organisational changes
-6. Risk management, regulatory or compliance focus areas
-7. Capital allocation and investment priorities
-8. Key executive statements on strategic direction (CEO/CFO/COO)
+5. Workforce and organisation: talent programmes, leadership changes with a stated agenda
+6. Regulatory and compliance programmes
+7. Capital allocation: capex plans, new plants or capacity, investment priorities
+8. Forward signals: guidance, stated targets, executive statements on direction (CEO, CFO, COO)
+
+Leave out controversies, lawsuits and missed targets, and anything that only says what the company has NOT disclosed. Report them only where the company launched an initiative in response, and then report the initiative.
 
 State "Not publicly disclosed" for anything unavailable. Cite every factual claim.
 `.trim(),
