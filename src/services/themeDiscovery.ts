@@ -39,7 +39,7 @@ export function themeContextBlock(input: ThemeInput): string {
     lines.push(`KEY TRIGGERS: Search specifically for evidence of these trigger events at ${t}, with dates: ${input.keyTriggers}.`);
   }
   if (input.focusTechnologies) {
-    lines.push(`FOCUS TECHNOLOGIES: Report specifically on ${t}'s adoption, named vendors, spend signals and plans for: ${input.focusTechnologies}.`);
+    lines.push(`FOCUS TECHNOLOGIES (top priority): Search first and hardest for ${t}'s investments, projects and initiatives in: ${input.focusTechnologies}. Report named vendors, amounts, dates, status and plans for each before covering any other technology.`);
   }
   if (hasSeller(input)) {
     const seller = input.userOrganization ? `${input.userOrganization}${input.userDomain ? ` (${input.userDomain})` : ''}` : 'the seller';
@@ -52,4 +52,24 @@ export function discoveryQuestionsBlock(input: ThemeInput): string {
   return DISCOVERY_PARAMS[input.themeType]
     .map((p, i) => `${i + 1}. ${p.parameter}: ${p.question.replace(/\bthey\b|\bthe customer\b/gi, input.companyName)}`)
     .join('\n');
+}
+
+/** Technology Themes: the past 24 months, plus anything announced for the years ahead. */
+export function techWindowInstruction(now = new Date()): string {
+  const fmt = (d: Date) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'long' });
+  const start = new Date(now); start.setMonth(start.getMonth() - 24);
+  return `TIME WINDOW: Today is ${fmt(now)}. Use only investments announced, started or reported from ${fmt(start)} onward, plus plans and expected investments for the coming years. Use older material only for a programme that is still running, and say so.\n\n`;
+}
+
+// A technology theme is an investment. Bullets about what the company has not
+// disclosed, or about the sources themselves, are not.
+const ABSENCE = /\b(?:does|did|has|have) not (?:yet )?(?:publicly )?(?:disclose|name|communicate|announce|report)|\bno (?:publicly )?(?:disclosed|named)\b|\babsence of\b|\bnot (?:been )?publicly disclosed\b|\bavailable (?:primary )?sources\b/i;
+
+export function dropAbsenceClaims(text: string | undefined): string {
+  if (!text) return text ?? '';
+  const isBullets = text.includes('•');
+  const parts = isBullets ? text.split(/\n?•\s*/) : text.split(/(?<=[.!?])\s+(?=[A-Z])/);
+  const kept = parts.map((p) => p.trim()).filter(Boolean)
+    .map((p) => p.split(/(?<=[.!?])\s+(?=[A-Z])/).filter((x) => !ABSENCE.test(x)).join(' ')).filter(Boolean);
+  return isBullets ? kept.map((p) => `• ${p}`).join('\n') : kept.join(' ');
 }

@@ -1,4 +1,4 @@
-import { DISCOVERY_PARAMS, themeContextBlock, discoveryQuestionsBlock } from '../services/themeDiscovery';
+import { DISCOVERY_PARAMS, themeContextBlock, discoveryQuestionsBlock, dropAbsenceClaims, techWindowInstruction } from '../services/themeDiscovery';
 import { isRedirectWrapper } from '../services/urlValidator';
 import { verifyThemeSources } from '../services/themeResearch';
 
@@ -38,5 +38,21 @@ describe('theme sources', () => {
     const out = await verifyThemeSources(rows, { notes: 'n', urls: ['https://real.example/page'] });
     expect(out[0].source).toBe('No verified source found');
     expect(out[1].source).toBe('No verified source found');
+  });
+});
+
+describe('technology themes', () => {
+  it('drops claims about what is not disclosed (Tata Motors output)', () => {
+    const d = "• Tata Motors operates a 70TB data lake on AWS S3.\n• Tata Motors does not publicly disclose a named business intelligence or data platform vendor such as Snowflake. No named data governance framework such as Collibra appears in available primary sources.\n• The data supports predictive maintenance.";
+    expect(dropAbsenceClaims(d)).toBe('• Tata Motors operates a 70TB data lake on AWS S3.\n• The data supports predictive maintenance.');
+    expect(dropAbsenceClaims('• The absence of any publicly disclosed BI platform suggests a gap.')).toBe('');
+  });
+  it('limits evidence to the past 24 months plus the years ahead', () => {
+    const w = techWindowInstruction(new Date('2026-12-29T00:00:00Z'));
+    expect(w).toContain('December 2024 onward');
+    expect(w).toContain('coming years');
+  });
+  it('makes focus technologies the top priority', () => {
+    expect(themeContextBlock({ ...base, themeType: 'technology', focusTechnologies: 'GenAI' })).toContain('top priority');
   });
 });

@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { ThemeInput, ThemeResult } from '@ai-insights/types';
 import { synthesizeThemes } from './claudeAI';
+import { dropAbsenceClaims } from './themeDiscovery';
 import { researchThemes, verifyThemeSources } from './themeResearch';
 
 // ── In-memory job store ───────────────────────────────────────────────────────
@@ -83,7 +84,10 @@ export async function runThemesAnalysis(jobId: string, input: ThemeInput): Promi
     updateThemeJob(jobId, { status: 'synthesizing' });
     emit(jobId, 'progress', { progress: 65, currentStep: 'Synthesizing themes...' });
 
-    const themeRows = await synthesizeThemes(input, research.notes, research.urls);
+    const synthesized = await synthesizeThemes(input, research.notes, research.urls);
+    const themeRows = input.themeType === 'technology'
+      ? synthesized.map((r) => ({ ...r, description: dropAbsenceClaims(r.description), strategicImpact: dropAbsenceClaims(r.strategicImpact), examples: r.examples.split('|').map((x) => x.trim()).filter((x) => x && !/not (?:been )?publicly disclosed|does not (?:publicly )?disclose/i.test(x)).join(' | ') }))
+      : synthesized;
 
     updateThemeJob(jobId, { currentStep: 'Verifying source links...', progress: 90, status: 'synthesizing' });
     emit(jobId, 'progress', { currentStep: 'Verifying source links...', progress: 90 });

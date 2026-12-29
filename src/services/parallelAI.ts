@@ -1,7 +1,7 @@
 import { recordResearchLinks } from './sourceVerification';
 import { accuracyDirective } from './claudeAI';
 import { ThemeInput } from '@ai-insights/types';
-import { themeContextBlock, discoveryQuestionsBlock } from './themeDiscovery';
+import { themeContextBlock, discoveryQuestionsBlock, techWindowInstruction } from './themeDiscovery';
 import fetch from 'node-fetch';
 import { Readable } from 'stream';
 import { Competitor } from '@ai-insights/types';
@@ -1695,17 +1695,21 @@ State "Not publicly disclosed" for anything unavailable. Cite every factual clai
 `.trim(),
 
     technology: `
-${getSearchRecencyInstruction()}Research the technology strategy and digital transformation priorities of "${companyName}" for ${currentYearRangeLabel()}.
+${techWindowInstruction()}Research the technology INVESTMENTS of "${companyName}": what it is investing in now, and what it has announced or is expected to invest in over the coming years.
 
-Report on the following areas, citing specific sources (annual reports, CIO interviews, conference presentations, job postings, vendor press releases):
-1. Digital transformation programmes and key initiatives underway
-2. Cloud strategy — providers (AWS/Azure/GCP), workloads migrated, multi-cloud approach
-3. AI and ML investments — named platforms, vendors, use cases deployed or in development
-4. Data and analytics — data platform strategy, BI tools, data governance
-5. Cybersecurity — key investments, frameworks, recent incidents or certifications
-6. Core systems modernisation — ERP, CRM, SCM upgrades or migrations
-7. Automation — RPA, intelligent document processing, workflow automation deployments
-8. Technology hiring signals — job postings that reveal planned technology investments
+For each investment report: what it is, the technology and named vendors or partners, the business area, the amount or scale if stated, the date announced, its status (planned, piloting, rolling out, live) and the expected outcome or timeline. Cite specific sources (annual reports, earnings calls, investor days, CIO interviews, press releases, vendor case studies, job postings).
+
+Cover:
+1. Digital transformation programmes underway or announced
+2. Cloud: providers, migrations, new regions or platforms
+3. AI and ML: platforms, vendors, use cases in development or deployment
+4. Data and analytics: data platforms, BI tools, governance programmes
+5. Cybersecurity investments and programmes
+6. Core systems: ERP, CRM, SCM upgrades or migrations
+7. Automation: RPA, intelligent document processing, workflow automation
+8. Forward signals: capex plans, technology budgets, stated targets, hiring for planned capabilities
+
+Leave out security incidents, breaches and outages, and anything that only says what the company has NOT disclosed. Report them only where the company announced an investment in response, and then report the investment.
 
 State "Not publicly disclosed" for anything unavailable. Cite every factual claim.
 `.trim(),

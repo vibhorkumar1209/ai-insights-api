@@ -1,5 +1,6 @@
 import { recordResearchLinks } from './sourceVerification';
 import { firstUsable } from './hedge';
+import { techWindowInstruction } from './themeDiscovery';
 import { BIZ_MAX_WORDS, dropSearchReport, extractProfile, trimToWords, wordCount } from './bizDescripText';
 import Anthropic from '@anthropic-ai/sdk';
 import { logClaudeUsage, getCallerLabel } from './usageLogger';
@@ -990,13 +991,20 @@ export async function synthesizeThemes(
 - ${getRecencyDirective()}
 - ${WRITING_DIRECTIVE}`;
 
+  const isTech = input.themeType === 'technology';
+  const focus = isTech ? input.focusTechnologies?.trim() : undefined;
+  const themePlan = isTech ? `${techWindowInstruction()}EVERY THEME IS A TECHNOLOGY INVESTMENT: something ${input.companyName} is investing in now, or has announced or is expected to invest in over the coming years. Do not write themes about gaps, weaknesses, security incidents, breaches, or what the company has not disclosed. Never write a sentence about what is absent from the sources.
+${focus ? `FOCUS TECHNOLOGIES: ${focus}. The first themes (as many as the research supports, at least one) cover investments, projects and initiatives in these technologies. Then lay out the other technology themes.\n` : ''}Use these questions to inform the themes where the research shows an investment, but do not make them themes of their own:
+${discovery.map((d, i) => `${i + 1}. ${d.parameter}: ${d.question}`).join('\n')}
+Order the themes by expected impact on ${input.companyName}, ${focus ? 'after the focus technology themes, ' : ''}for 6-8 themes in total.` : `The analysis MUST answer these discovery questions. Make each one a theme of its own (named for what you found, not for the question), placed first, in this order:
+${discovery.map((d, i) => `${i + 1}. ${d.parameter}: ${d.question}`).join('\n')}
+Then add the other most important ${config.label.toLowerCase()}, for 6-8 themes in total.`;
+
   const userPrompt = `Analyse the following research on "${input.companyName}" and identify their top ${config.label}.
 
 ${config.hint}
 
-The analysis MUST answer these discovery questions. Make each one a theme of its own (named for what you found, not for the question), placed first, in this order:
-${discovery.map((d, i) => `${i + 1}. ${d.parameter}: ${d.question}`).join('\n')}
-Then add the other most important ${config.label.toLowerCase()}, for 6-8 themes in total.
+${themePlan}
 
 ${hasResearch ? `RESEARCH:\n${research.slice(0, 60000)}` : `[No research is available. Return an empty array [] rather than writing from memory.]`}
 
@@ -1006,10 +1014,10 @@ ${sourceUrls.length ? `\nSOURCE URLS (the only URLs you may cite; copy them exac
 Return a JSON array with EXACTLY this shape (one object per theme, 6-8 themes total):
 [
   {
-    "theme": "Short punchy theme name (3-5 words)",
-    "description": "3-4 bullet points (each starting with '• ' and separated by newlines): what this theme means for ${input.companyName} — be specific, cite programmes, executives, or data from the research, with dates.",
-    "examples": "Concrete example 1 | Concrete example 2 | Concrete example 3",
-    "strategicImpact": "2-3 bullet points (each starting with '• ' and separated by newlines): the strategic significance and what it signals about ${input.companyName}'s direction.",
+    "theme": ${isTech ? `"The technology theme itself, 3-5 words, e.g. 'Generative AI in Customer Service' or 'SAP S/4HANA Migration'"` : `"Short punchy theme name (3-5 words)"`},
+    "description": ${isTech ? `"3-4 bullet points (each starting with '• ' and separated by newlines) elaborating the theme: what ${input.companyName} is investing in, the technology and vendors, scope and scale, status and timeline."` : `"3-4 bullet points (each starting with '• ' and separated by newlines): what this theme means for ${input.companyName} — be specific, cite programmes, executives, or data from the research, with dates."`},
+    "examples": ${isTech ? `"Supporting instances: specific dated investments, projects, contracts or announcements from the time window | another instance | another instance"` : `"Concrete example 1 | Concrete example 2 | Concrete example 3"`},
+    "strategicImpact": ${isTech ? `"2-3 bullet points (each starting with '• ' and separated by newlines): how this investment is expected to impact ${input.companyName}: costs, revenue, speed, risk or competitive position."` : `"2-3 bullet points (each starting with '• ' and separated by newlines): the strategic significance and what it signals about ${input.companyName}'s direction."`},
     "source": "The exact URL(s) from SOURCE URLS that support this theme, separated by ' | '. Direct page URLs only."
   }
 ]`;
