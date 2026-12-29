@@ -1025,10 +1025,17 @@ Return a JSON array with EXACTLY this shape (one object per theme, 6-8 themes to
   // 6-8 sourced themes with bullets run to ~8K output tokens. The shared
   // 4096 budget (6185 after Sonnet 5 scaling) cut the JSON off after the
   // first theme, and the parser quietly returned that one row.
-  const text = await claudeCreateDirect(systemPrompt, userPrompt, 9000, SYNTHESIS_MODEL, 180_000);
-  const rows = parseThemes(text);
-  if (rows.length < 4) throw new Error(`Theme synthesis returned only ${rows.length} theme(s); the response was likely cut off.`);
-  return rows;
+  const strictSystem = `${systemPrompt}\n- JSON STRINGS: never put a raw double quote inside a string value. Use single quotes for names and titles, or escape them as \\".`;
+  // A single stray quote makes the parser skip that theme. One retry, only
+  // when too few themes can be read, so a bad reply does not fail the job.
+  let rows: ThemeRow[] = [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const text = await claudeCreateDirect(strictSystem, userPrompt, 9000, SYNTHESIS_MODEL, 180_000);
+    try { rows = parseThemes(text); } catch { rows = []; }
+    if (rows.length >= 4) return rows;
+    console.warn(`[themes] attempt ${attempt}: only ${rows.length} readable theme(s) from ${text.length} chars`);
+  }
+  throw new Error(`Theme synthesis returned only ${rows.length} theme(s) after a retry.`);
 }
 
 function parseThemes(raw: string): ThemeRow[] {
